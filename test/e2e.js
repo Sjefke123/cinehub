@@ -104,8 +104,13 @@ try {
   });
   await step('downloaden en offline afspelen', async () => {
     await page.goto(`${env.base}/#/title/${film}`);
+    // The first attempt fails; the download must recover by itself.
+    let attempts = 0;
+    await page.route('**/api/download/**', r => attempts++ ? r.continue() : r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"busy"}' }));
     await page.click('button:has-text("⬇ Download") >> nth=0');
+    await page.waitForSelector('button:has-text("trying again")');
     await page.waitForSelector('button:has-text("✓ Downloaded")');
+    assert.equal(attempts, 2); await page.unroute('**/api/download/**');
     await page.click('#nav >> text=Downloads');
     await page.waitForSelector('.panel >> text=Testfilm Alfa');
     await page.screenshot({ path: `${SHOTS}/downloads.png` });

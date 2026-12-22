@@ -134,15 +134,27 @@ export async function titlePage(id, { go, params, refresh }) {
   const play = source => openPlayer(t, source, { onClose: () => go(`#/title/${t.id}`, true) });
 
   // Downloading is only offered for sources whose licence allows it.
-  const downloadButton = source => {
-    if (!source.downloadable) return null;
-    const b = h('button', { class: 'small', onclick: guard(async () => { b.disabled = true; b.textContent = 'Downloading… (see Downloads)'; await downloads.download(t, source); b.textContent = '✓ Downloaded'; toast('Download ready'); }) },
-      `⬇ Download ${source.quality || ''} ${source.size ? `(${bytes(source.size)})` : ''}`);
-    downloads.item(downloads.keyFor(source)).then(i => { if (i?.done) { b.disabled = true; b.textContent = '✓ Downloaded'; } });
+  const downloadButton = (source, big) => {
+    if (!source?.downloadable) return null;
+    const idle = `⬇ ${big ? 'Download' : `Download ${source.quality || ''}`} ${source.size ? `(${bytes(source.size)})` : ''}`, key = downloads.keyFor(source);
+    const b = h('button', { class: big ? '' : 'small', onclick: guard(async () => {
+      if (downloads.active.has(key)) return go('#/downloads');
+      try { await downloads.download(t, source); toast('Download ready'); } catch (e) { if (e.name !== 'AbortError') throw e; } finally { draw(); }
+    }) }, idle);
+    const draw = async () => {
+      if (b.dataset.shown && !b.isConnected) return downloads.listeners.delete(draw);
+      if (b.isConnected) b.dataset.shown = '1';
+      const i = await downloads.item(key);
+      b.disabled = !!i?.done;
+      b.textContent = i?.done ? '✓ Downloaded' : downloads.waiting.has(key) ? '⬇ Source busy, trying again…' : downloads.active.has(key) ? `⬇ ${i?.size ? Math.floor(i.received / i.size * 100) : 0}% downloaded` : i?.received ? '⬇ Resume download' : idle;
+    };
+    downloads.listeners.add(draw); draw();
     return b;
   };
 
   const main = t.sources.find(s => s.episode === (t.progress[0]?.episode ?? s.episode) && s.season === (t.progress[0]?.season ?? s.season)) || t.sources[0];
+  // One tap downloads a quality that looks fine on a phone without filling it up.
+  const light = [...t.sources].filter(s => s.downloadable && !s.episode).sort((a, b) => Math.abs((parseInt(a.quality) || 480) - 480) - Math.abs((parseInt(b.quality) || 480) - 480))[0];
   const episodes = h('div');
   const seasons = t.seasons.length ? t.seasons : [...new Set(t.sources.filter(s => s.season).map(s => s.season))].map(n => ({ number: n, name: `Season ${n}` }));
   const showSeason = guard(async n => {
@@ -168,6 +180,7 @@ export async function titlePage(id, { go, params, refresh }) {
         h('div', { class: 'actions' },
           !main && h('a', { class: 'btn', href: '#where', onclick: e => { e.preventDefault(); document.getElementById('where').scrollIntoView({ behavior: 'smooth' }); } }, 'Not in this app: see where to watch'),
           main && h('button', { class: 'primary', onclick: () => play(main) }, t.progress.length ? '▶ Continue watching' : '▶ Play'),
+          t.type === 'movie' && downloadButton(light, true),
           t.trailer && h('button', { onclick: () => trailer.replaceChildren(h('iframe', { src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(t.trailer)}?autoplay=1`, title: 'Trailer', allow: 'autoplay; fullscreen; encrypted-media', allowfullscreen: true, style: 'width:100%;max-width:800px;aspect-ratio:16/9;border:0;border-radius:12px' })) }, 'Trailer'),
           toggle('watchlist', '✓ In My List', '+ My List'), toggle('favorites', '♥ Favorite', '♡ Favorite'))))),
     h('div', { class: 'pad' },
@@ -182,7 +195,8 @@ export async function titlePage(id, { go, params, refresh }) {
       h('div', { class: 'panel' },
         t.sources.filter(s => !s.episode).map(s => h('div', { class: 'line' }, h('div', {}, h('b', {}, `In this app · ${s.label || s.kind} ${s.quality || ''}`),
           h('div', { class: 'muted' }, 'Licence: ', licence(s.license)), h('div', { class: 'muted' }, `Audio: ${s.audio || 'not stated'} · Subtitles: ${s.subtitles.map(x => x.label).join(', ') || 'none'}`)),
-          h('div', { class: 'actions' }, h('button', { class: 'primary small', onclick: () => play(s) }, '▶ Play'), downloadButton(s)))),
+          h('div', { class: 'actions' }, h('button', { class: 'primary small', onclick: () => play(s) }, '▶ Play'), downloadButton(s),
+            s.downloadable && h('a', { class: 'btn small', href: downloads.fileLink(s), target: s.url.startsWith('https://upload.wikimedia.org/') ? '_blank' : null, rel: 'noopener', download: '' }, 'Save file to device')))),
         t.providers.map(p => h('div', { class: 'line' }, h('div', { style: 'display:flex;gap:10px;align-items:center' }, p.logo && h('img', { class: 'avatar', src: p.logo, alt: '' }),
           h('b', {}, p.name), h('span', { class: `badge${['free', 'ads'].includes(p.kind) ? ' free' : ''}` }, KIND[p.kind])),
           (p.link || p.website) && external(p.link || p.website, p.kind === 'page' ? `Open on ${p.name} ↗` : 'Go to service ↗', 'btn small'))),
@@ -218,7 +232,7 @@ export async function downloadsPage(_, { go }) {
     const items = (await downloads.list()).filter(i => maxAge >= 99 || (i.age !== null && i.age !== undefined && i.age <= maxAge));
     list.replaceChildren(...items.map(i => h('div', { class: 'line' }, h('div', { style: 'flex:1;min-width:200px' },
       h('b', {}, i.name + (i.episode ? ` · S${i.season} E${i.episode}` : '')),
-      h('div', { class: 'muted' }, i.done ? `${bytes(i.size)} · ${i.quality || ''}` : `${bytes(i.received)} of ${bytes(i.size)}${downloads.active.has(i.key) ? '' : ' · paused'}`),
+      h('div', { class: 'muted' }, i.done ? `${bytes(i.size)} · ${i.quality || ''}` : `${bytes(i.received)} of ${bytes(i.size)}${downloads.waiting.has(i.key) ? ' · source busy, trying again' : downloads.active.has(i.key) ? '' : ' · paused'}`),
       !i.done && h('div', { class: 'bar' }, h('i', { style: `width:${i.size ? i.received / i.size * 100 : 0}%` }))),
       h('div', { class: 'actions' },
         i.done && h('button', { class: 'primary small', onclick: guard(() => playOffline(i, go)) }, '▶ Play'),

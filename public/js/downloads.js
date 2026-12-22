@@ -39,37 +39,37 @@ export async function remove(key) {
   emit();
 }
 
-export async function download(title, source) {
-  const key = keyFor(source);
-  if (active.has(key)) return;
-  let meta = await item(key) || { key, titleId: title.id, sourceId: source.id, name: title.name, poster: title.poster, season: source.season,
-    episode: source.episode, quality: source.quality, size: source.size || 0, received: 0, chunks: 0, done: false, age: title.age, subtitles: [] };
-  if (meta.done) return;
-  meta.paused = false;
-  const abort = new AbortController();
-  active.set(key, abort);
+export const waiting = new Set(); // downloads pausing before another attempt
+
+// Fetches the rest of a file and saves it piece by piece.
+async function transfer(key, meta, source, abort, failures) {
+  const quiet = new AbortController(), stop = () => quiet.abort();
+  abort.signal.addEventListener('abort', stop);
+  let timer;
+  const alive = () => { clearTimeout(timer); timer = setTimeout(stop, 45000); }; // no data for 45 seconds: try again
+  alive();
   try {
-    navigator.storage?.persist?.();
-    await put(meta); emit();
-    for (const t of source.subtitles) {
-      if (meta.subtitles.some(x => x.label === t.label)) continue;
-      const r = await fetch(t.src, { signal: abort.signal });
-      if (r.ok) meta.subtitles.push({ lang: t.lang, label: t.label, text: await r.text() });
+    const options = { headers: meta.received ? { range: `bytes=${meta.received}-` } : {}, signal: quiet.signal };
+    // Straight from an open archive; our own server only helps out when that keeps failing.
+    const direct = openHost(source.url) && failures % 3 !== 2;
+    const res = await fetch(direct ? source.url : `/api/download/${source.id}`, direct ? { ...options, credentials: 'omit' } : options);
+    if (res.status === 416 && meta.received) { await tx('chunks', 'readwrite', s => s.delete(range(key))); meta.received = 0; meta.chunks = 0; throw new Error('Start over'); }
+    if (!res.ok) {
+      const message = direct ? null : (await res.json().catch(() => null))?.error;
+      throw Object.assign(new Error(message || `Error ${res.status}`), { wait: Math.min(+res.headers.get('retry-after') || 0, 120), fatal: !openHost(source.url) && [401, 403, 404].includes(res.status) });
     }
-    const options = { headers: meta.received ? { range: `bytes=${meta.received}-` } : {}, signal: abort.signal };
-    let res = openHost(source.url) ? await fetch(source.url, { ...options, credentials: 'omit' }).catch(e => { if (abort.signal.aborted) throw e; }) : null;
-    if (!res?.ok) res = await fetch(`/api/download/${source.id}`, options);
-    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Error ${res.status}`);
     if (meta.received && res.status !== 206) { // server ignored the range: start over
       await tx('chunks', 'readwrite', s => s.delete(range(key)));
       meta.received = 0; meta.chunks = 0;
     }
-    meta.size = meta.received + (+res.headers.get('content-length') || 0) || meta.size;
+    const length = res.headers.has('content-encoding') ? 0 : +res.headers.get('content-length') || 0, total = length ? meta.received + length : 0;
+    if (total) meta.size = total;
     meta.type = res.headers.get('content-type') || 'video/mp4';
     if (meta.size && navigator.storage?.estimate) {
       const { quota, usage } = await navigator.storage.estimate();
-      if (meta.size - meta.received > quota - usage) throw new Error('Not enough free storage');
+      if (meta.size - meta.received > quota - usage) throw Object.assign(new Error('Not enough free storage. Choose a smaller quality.'), { fatal: true });
     }
+    emit();
     const reader = res.body.getReader();
     let parts = [], pending = 0;
     const flush = async () => {
@@ -79,17 +79,65 @@ export async function download(title, source) {
       meta.chunks++; meta.received += pending; parts = []; pending = 0;
       await put(meta); emit();
     };
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      parts.push(value); pending += value.length;
-      if (pending >= CHUNK) await flush();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        alive();
+        parts.push(value); pending += value.length;
+        if (pending >= CHUNK) await flush();
+      }
+    } finally { await flush(); }
+    if (total && meta.received < total) throw new Error('Connection lost');
+  } finally { clearTimeout(timer); abort.signal.removeEventListener('abort', stop); }
+}
+
+// Keeps the screen on while downloading; phones stop web apps soon after the screen goes dark.
+let lock = null;
+async function stayAwake() {
+  try {
+    if (active.size && !lock && document.visibilityState === 'visible') { lock = await navigator.wakeLock?.request('screen') || null; lock?.addEventListener('release', () => { lock = null; }); }
+    else if (!active.size && lock) await lock.release();
+  } catch { lock = null; }
+}
+document.addEventListener('visibilitychange', stayAwake);
+
+// Hands the file to the browser's own download manager, which goes on in the background.
+export const fileLink = s => /^https:\/\/upload\.wikimedia\.org\//.test(s.url) ? `${s.url}?download` : `/api/download/${s.id}`;
+
+export async function download(title, source) {
+  const key = keyFor(source);
+  if (active.has(key)) return;
+  let meta = await item(key) || { key, titleId: title.id, sourceId: source.id, name: title.name, poster: title.poster, season: source.season,
+    episode: source.episode, quality: source.quality, size: source.size || 0, received: 0, chunks: 0, done: false, age: title.age, subtitles: [] };
+  if (meta.done) return;
+  meta.paused = false;
+  const abort = new AbortController();
+  active.set(key, abort);
+  stayAwake();
+  try {
+    navigator.storage?.persist?.();
+    await put(meta); emit();
+    for (const t of source.subtitles) {
+      if (meta.subtitles.some(x => x.label === t.label)) continue;
+      const r = await fetch(t.src, { signal: abort.signal });
+      if (r.ok) meta.subtitles.push({ lang: t.lang, label: t.label, text: await r.text() });
     }
-    await flush();
-    if (meta.size && meta.received < meta.size) throw new Error('Download incomplete; try resuming');
+    // Mobile connections drop and free archives are sometimes busy: wait, then carry on from the last saved piece.
+    for (let failures = 0; ;) {
+      const before = meta.received;
+      try { await transfer(key, meta, source, abort, failures); break; }
+      catch (e) {
+        if (abort.signal.aborted || e.fatal) throw e;
+        failures = meta.received > before ? 1 : failures + 1;
+        if (failures > 6) throw new Error('The source is busy or your connection is unstable. The download continues when you tap Resume.');
+        waiting.add(key); emit();
+        await new Promise((ok, bad) => { const stop = () => { clearTimeout(t); bad(new DOMException('Paused', 'AbortError')); }; const t = setTimeout(() => { abort.signal.removeEventListener('abort', stop); ok(); }, Math.max(e.wait || 0, [2, 5, 10, 20, 30, 60][failures - 1]) * 1000); abort.signal.addEventListener('abort', stop, { once: true }); }).finally(() => waiting.delete(key));
+      }
+    }
     meta.done = true; meta.size = meta.received;
     await put(meta);
-  } finally { active.delete(key); emit(); }
+  } finally { active.delete(key); emit(); stayAwake(); }
 }
 
 export async function pause(key) {
