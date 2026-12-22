@@ -40,6 +40,21 @@ const seasonRow = (season, go) => h('section', {}, h('h2', { class: 'pad' }, 'Th
         if (title) go(`#/title/${title.id}`); else window.open(a.url, '_blank', 'noopener');
       }) }, poster(a), h('span', {}, a.name), h('small', {}, [a.score && `★ ${a.score}`, a.episodes && `${a.episodes} ep.`].filter(Boolean).join(' · '))))));
 
+// Official services offered in the Netherlands. Each opens its own website; nothing is copied from it.
+const SERVICES = [
+  ['Free', 'No subscription. Some show ads or ask for a free account.', [['NPO Start', 'Dutch series, films, documentaries', 'https://npo.nl/start'], ['KIJK', 'SBS6, Net5 and Veronica', 'https://www.kijk.nl'],
+    ['Plex', 'Films and series', 'https://watch.plex.tv'], ['Rakuten TV', 'Free section, also rentals', 'https://www.rakuten.tv/nl'], ['ARTE', 'Films, series, documentaries', 'https://www.arte.tv/en/'],
+    ['YouTube', 'Official channels', 'https://www.youtube.com'], ['Internet Archive', 'Classic films', 'https://archive.org/details/movies']]],
+  ['With a subscription', 'You need an account with the service itself.', [['Netflix', 'Films, series, anime', 'https://www.netflix.com/nl/'], ['Videoland', 'Dutch series and films', 'https://www.videoland.com'],
+    ['Disney+', 'Disney, Marvel, Star Wars', 'https://www.disneyplus.com'], ['HBO Max', 'Films and series', 'https://www.hbomax.com'], ['Prime Video', 'Films and series', 'https://www.primevideo.com'],
+    ['SkyShowtime', 'Films and series', 'https://www.skyshowtime.com'], ['Apple TV', 'Apple originals, also rentals', 'https://tv.apple.com'], ['Viaplay', 'Series, films, sport', 'https://viaplay.com'],
+    ['NLZIET', 'Dutch TV channels', 'https://www.nlziet.nl'], ['Crunchyroll', 'Anime', 'https://www.crunchyroll.com'], ['MUBI', 'Arthouse films', 'https://mubi.com'], ['CineMember', 'Arthouse films', 'https://www.cinemember.nl']]],
+  ['Rent one film', 'Pay per film, no subscription.', [['Pathé Thuis', 'New films', 'https://www.pathe-thuis.nl'], ['Picl', 'Arthouse films', 'https://picl.nl']]],
+  ['Find where a title plays', 'Search one title across many services.', [['JustWatch', 'Search guide', 'https://www.justwatch.com/nl']]]
+];
+const directory = () => h('section', { class: 'pad' }, h('h2', {}, 'All legal places to watch'), SERVICES.map(([title, note, list]) => [h('h3', {}, title), h('p', { class: 'muted' }, note),
+  h('div', { class: 'services' }, list.map(([name, about, url]) => { const a = external(url, '', 'service'); a.append(h('b', {}, `${name} ↗`), h('small', {}, about)); return a; }))]));
+
 export async function browse(name, { go }) {
   const data = await cachedApi(`/pages/${name}`);
   // The season list comes from an outside service, so it is added when it arrives instead of holding up the page.
@@ -50,11 +65,9 @@ export async function browse(name, { go }) {
     data.top10.length > 0 && row(`Top 10 ${{ home: 'Most Popular', movie: 'Movies', tv: 'Series' }[name]}`, data.top10, null, true),
     setupHint(),
     ['tv', 'anime', 'more'].includes(name) && h('p', { class: 'pad notice' }, 'These titles play at Netflix, Disney Plus and other services, not in this app. ', h('a', { href: '#/' }, 'Watch films right here ›')),
+    name === 'more' && directory(),
     data.rows.map(r => row(r.title, r.items, r.query && `#/search?${new URLSearchParams(r.query)}`)),
     seasonal,
-    name === 'more' && h('section', { class: 'pad' }, h('h2', {}, 'More free and legal places to watch'), h('p', { class: 'muted' }, 'These play in their own app or website. Some ask for a free account or show ads.'),
-      h('div', { class: 'actions' }, [['NPO Start', 'https://npo.nl/start'], ['Plex', 'https://watch.plex.tv'], ['Rakuten TV', 'https://www.rakuten.tv/nl'], ['ARTE', 'https://www.arte.tv/en/'], ['YouTube', 'https://www.youtube.com'], ['Internet Archive', 'https://archive.org/details/movies']]
-        .map(([n, u]) => external(u, `${n} ↗`, 'btn')))),
     !data.rows.length && h('p', { class: 'pad muted' }, 'Nothing here yet.')
   );
 }

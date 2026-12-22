@@ -46,6 +46,7 @@ try {
     await page.click('button:has-text("Create account")');
     await page.click('button:has-text("kijker")');
     await page.waitForSelector('text=Popular Now'); await page.click('#nav >> text=Netflix & more'); await page.waitForSelector('text=Trending Movies');
+    assert.ok(await page.locator('.service[href^="https://"]').count() >= 20);
     await page.screenshot({ path: `${SHOTS}/home.png` });
   });
   await step('zoeken met filters', async () => {
