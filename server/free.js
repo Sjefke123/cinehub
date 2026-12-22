@@ -7,14 +7,14 @@ import { youtubeCheck } from './external.js';
 import { sparql, wikidataBatch, wikidataTitle, transaction, openState } from './open.js';
 
 const COMMONS = () => process.env.COMMONS_API || 'https://commons.wikimedia.org/w/api.php';
-const ARCHIVE = () => process.env.ARCHIVE_BASE || 'https://archive.org';
+export const ARCHIVE = () => process.env.ARCHIVE_BASE || 'https://archive.org';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const HEADERS = { accept: 'application/json', 'user-agent': 'StreamingCatalog/1.0' };
-const FRAGMENT = /trailer|teaser|excerpt|\bclip\b|fragment|extrait|outtake|\bscene\b|making.of|gag.?reel|preview/i;
+export const FRAGMENT = /trailer|teaser|excerpt|\bclip\b|fragment|extrait|outtake|\bscene\b|making.of|gag.?reel|preview/i;
 // film, short, silent, silent short, animated, animated short, animated feature, documentary, documentary short, feature, TV film, 3D, anime film, B movie, serial
 const KINDS = ['Q11424', 'Q24862', 'Q226730', 'Q20667187', 'Q202866', 'Q17517379', 'Q29168811', 'Q93204', 'Q109649171', 'Q24869', 'Q506240', 'Q229390', 'Q20650540', 'Q223770', 'Q204370'].map(q => `wd:${q}`).join(' ');
 
-async function json(url, init = {}) {
+export async function json(url, init = {}) {
   for (let i = 0; ; i++) {
     try {
       const r = await fetch(url, { headers: HEADERS, ...init, signal: AbortSignal.timeout(40000) });
@@ -26,7 +26,7 @@ async function json(url, init = {}) {
   }
 }
 
-async function pool(items, workers, fn) {
+export async function pool(items, workers, fn) {
   const queue = [...items];
   await Promise.all(Array.from({ length: workers }, async () => { while (queue.length) { try { await fn(queue.shift()); } catch (e) { openState.errors++; log('warn', 'free', e.message); } } }));
 }

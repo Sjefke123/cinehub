@@ -59,14 +59,14 @@ export async function browse(name, { go }) {
   const data = await cachedApi(`/pages/${name}`);
   // The season list comes from an outside service, so it is added when it arrives instead of holding up the page.
   const seasonal = h('div');
-  if (name === 'anime') cachedApi('/anime/season').then(season => season.length && seasonal.replaceChildren(seasonRow(season, go))).catch(() => {});
+  if (name === 'more') cachedApi('/anime/season').then(season => season.length && seasonal.replaceChildren(seasonRow(season, go))).catch(() => {});
   return page(
     data.heroes.length ? billboard(data.heroes) : h('h1', { class: 'pad' }, { home: 'Welcome', movie: 'Movies', tv: 'Series', anime: 'Anime', more: 'Other services' }[name]),
     data.top10.length > 0 && row(`Top 10 ${{ home: 'Most Popular', movie: 'Movies', tv: 'Series' }[name]}`, data.top10, null, true),
     setupHint(),
-    ['tv', 'anime', 'more'].includes(name) && h('p', { class: 'pad notice' }, 'These titles play at Netflix, Disney Plus and other services, not in this app. ', h('a', { href: '#/' }, 'Watch films right here ›')),
+    name === 'more' && h('p', { class: 'pad notice' }, 'These titles play at Netflix, Disney Plus and other services, not in this app. ', h('a', { href: '#/' }, 'Watch films right here ›')),
     name === 'more' && directory(),
-    data.rows.map(r => row(r.title, r.items, r.query && `#/search?${new URLSearchParams(r.query)}`)),
+    data.rows.map(r => row(r.title, r.items, r.query && `#/search?${new URLSearchParams(name === 'more' ? { playable: '0', ...r.query } : r.query)}`)),
     seasonal,
     !data.rows.length && h('p', { class: 'pad muted' }, 'Nothing here yet.')
   );
@@ -88,8 +88,10 @@ export async function searchPage(_, { params }) {
     select('language', opt('Any language', filters.languages.map(l => [l, langName(l)]))),
     select('provider', opt('Any service', filters.providers.map(p => [p.id, p.name]))),
     select('available', [['', 'Any availability'], ['1', 'Available now']]), select('free', [['', 'Free and paid'], ['1', 'Free only']]),
-    select('playable', [['', 'Anywhere'], ['1', 'Plays in this app']]),
+    select('playable', [['1', 'Plays right here'], ['0', 'Also on Netflix and other sites']]),
     select('sort', [['', 'Relevance'], ['popularity', 'Popularity'], ['rating', 'Rating'], ['newest', 'Newest'], ['oldest', 'Oldest'], ['name', 'A–Z']]))));
+  if (!params.has('playable') && (params.get('service') || params.get('provider') || params.get('available'))) form.elements.playable.value = '0';
+  form.elements.provider.addEventListener('change', e => { if (e.target.value) form.elements.playable.value = '0'; });
   let seq = 0, offset = 0;
   async function run(reset) {
     if (!location.hash.startsWith('#/search')) return; // the viewer already opened something else
@@ -103,7 +105,9 @@ export async function searchPage(_, { params }) {
     results.querySelector('.more')?.remove();
     results.firstChild.append(...data.results.map(t => card(t)));
     if (data.warning) toast(data.warning);
-    if (reset && !data.results.length) results.append(h('p', { class: 'pad muted' }, 'Nothing found. Change your search or filters.'));
+    if (reset && !data.results.length) results.append(h('p', { class: 'pad muted' }, query.playable === '1' ? 'Nothing to play right here with this search.' : 'Nothing found. Change your search or filters.'));
+    // Everything shown plays in the app; titles on other services are one tap away.
+    if (data.results.length < 40 && query.playable === '1') results.append(h('div', { class: 'pad' }, h('button', { onclick: () => { form.elements.playable.value = '0'; run(true); scrollTo(0, 0); } }, 'Also search Netflix and other sites')));
     if (data.results.length === 40) {
       // Load the next page in the background before the viewer reaches the end.
       const more = h('div', { class: 'pad more' }, h('button', { onclick: () => run(false) }, 'Load more'));
@@ -175,7 +179,7 @@ export async function titlePage(id, { go, params, refresh }) {
     episodes.replaceChildren(...list.map(e => {
       const src = t.sources.find(s => s.season === n && s.episode === e.number);
       return h('div', { class: 'line' }, e.still && h('img', { class: 'still', src: e.still, alt: '', loading: 'lazy' }),
-        h('div', { style: 'flex:1;min-width:200px' }, h('b', {}, `${e.number}. ${e.name}`), h('div', { class: 'muted' }, [e.air_date, e.runtime && `${e.runtime} min`].filter(Boolean).join(' · ')), h('div', {}, e.overview)),
+        h('div', { style: 'flex:1;min-width:200px' }, h('b', {}, `${e.number}. ${e.name}`), h('div', { class: 'muted' }, [e.air_date, e.runtime && `${e.runtime} min`].filter(Boolean).join(' · ')), h('div', { class: 'about' }, e.overview)),
         src && h('div', { class: 'actions' }, h('button', { class: 'primary small', onclick: () => play(src) }, '▶ Play'), downloadButton(src)));
     }));
   });

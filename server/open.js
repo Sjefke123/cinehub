@@ -1,6 +1,7 @@
 // Keyless catalogue: Wikidata (films, streaming-service ids), TVmaze (series, anime) and open films on YouTube / Internet Archive.
 import { createHash } from 'node:crypto';
 import { importFree } from './free.js';
+import { importArchive } from './archive.js';
 import { db, get, all, run, now, setting, log } from './db.js';
 import { upsertTitle, index } from './catalog.js';
 import { configured, certificationAge } from './tmdb.js';
@@ -188,6 +189,7 @@ export async function openSync() {
   try {
     await importOpenFilms();
     await importFree().catch(e => { openState.errors++; log('error', 'free', e.message); });
+    await importArchive().catch(e => { openState.errors++; log('error', 'archive', e.message); });
     if (!configured()) {
       await importSeries().catch(e => { openState.errors++; log('error', 'open', e.message); });
       openState.step = 'Loading photos for popular series';

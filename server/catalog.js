@@ -127,7 +127,7 @@ function sharedPage(name, profile) {
     const items = search({ poster: '1', ...query }, profile, 24); // rows show pictures; "See all" lists everything
     if (items.length) rows.push({ title: r.title, query, items });
   }
-  const base = name === 'movie' ? { type: 'movie', playable: '1' } : name === 'tv' ? { type: 'tv' } : name === 'anime' ? { anime: '1' } : name === 'home' ? { playable: '1' } : {};
+  const base = name === 'movie' ? { type: 'movie', playable: '1' } : name === 'tv' ? { type: 'tv', playable: '1' } : name === 'anime' ? { anime: '1', playable: '1' } : name === 'home' ? { playable: '1' } : {};
   const candidates = search({ ...base, poster: '1' }, profile, 100).filter(t => t.backdrop);
   const pinned = candidates.filter(t => get('SELECT featured FROM titles WHERE id=?', t.id).featured);
   const top10 = ['anime', 'more'].includes(name) ? [] : search({ ...base, poster: '1' }, profile, 10);

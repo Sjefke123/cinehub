@@ -138,34 +138,34 @@ if (!get('SELECT 1 FROM rows')) {
     ['movie', 'Korean Movies', { playable: '1', type: 'movie', language: 'ko' }],
     ['movie', 'Japanese Movies', { playable: '1', type: 'movie', language: 'ja' }],
     ['movie', 'Dutch Movies', { playable: '1', type: 'movie', language: 'nl' }],
-    ['tv', 'Popular Series', { type: 'tv' }],
-    ['tv', 'Netflix Series', { type: 'tv', service: 'Netflix' }],
-    ['tv', 'Top Rated Series', { type: 'tv', sort: 'rating' }],
-    ['tv', 'Drama Series', { type: 'tv', genre: 'Drama' }],
-    ['tv', 'Comedy Series', { type: 'tv', genre: 'Comedy' }],
-    ['tv', 'Crime Series', { type: 'tv', genre: 'Crime' }],
-    ['tv', 'Science Fiction Series', { type: 'tv', genre: 'Science Fiction' }],
-    ['tv', 'Fantasy Series', { type: 'tv', genre: 'Fantasy' }],
-    ['tv', 'Horror Series', { type: 'tv', genre: 'Horror' }],
-    ['tv', 'Action Series', { type: 'tv', genre: 'Action' }],
-    ['tv', 'Romance Series', { type: 'tv', genre: 'Romance' }],
-    ['tv', 'Documentary Series', { type: 'tv', genre: 'Documentary' }],
-    ['tv', 'Korean Series', { type: 'tv', language: 'ko' }],
-    ['tv', 'Dutch Series', { type: 'tv', language: 'nl' }],
-    ['anime', 'Trending Anime', { anime: '1', sort: 'popularity' }],
-    ['anime', 'New Anime', { anime: '1', sort: 'newest' }],
-    ['anime', 'Anime Movies', { anime: '1', type: 'movie' }],
-    ['anime', 'Anime Series', { anime: '1', type: 'tv' }],
-    ['anime', 'Top Rated Anime', { anime: '1', sort: 'rating' }],
-    ['anime', 'Anime on Netflix', { anime: '1', service: 'Netflix' }],
-    ['anime', 'Anime on Crunchyroll', { anime: '1', service: 'Crunchyroll' }]
+    // Series and Anime show what plays in the app; what plays elsewhere is listed on the page of other services.
+    ['tv', 'Watch Now', { playable: '1', type: 'tv' }],
+    ['tv', 'Science and Discovery', { playable: '1', type: 'tv', genre: 'Documentary' }],
+    ['tv', 'History', { playable: '1', type: 'tv', genre: 'History' }],
+    ['tv', 'For the Family', { playable: '1', type: 'tv', genre: 'Family' }],
+    ['tv', 'Cartoons', { playable: '1', type: 'tv', genre: 'Animation' }],
+    ['tv', 'More Cartoons and Shorts', { playable: '1', type: 'movie', genre: 'Animation' }],
+    ['anime', 'Watch Now', { playable: '1', anime: '1' }],
+    ['anime', 'Newest', { playable: '1', anime: '1', sort: 'newest' }],
+    ['anime', 'Oldest', { playable: '1', anime: '1', sort: 'oldest' }],
+    ['anime', 'More Animation', { playable: '1', genre: 'Animation' }],
+    ['more', 'Netflix Series', { type: 'tv', service: 'Netflix' }],
+    ['more', 'Top Rated Series', { type: 'tv', sort: 'rating' }],
+    ['more', 'Drama Series', { type: 'tv', genre: 'Drama' }],
+    ['more', 'Comedy Series', { type: 'tv', genre: 'Comedy' }],
+    ['more', 'Crime Series', { type: 'tv', genre: 'Crime' }],
+    ['more', 'Korean Series', { type: 'tv', language: 'ko' }],
+    ['more', 'Dutch Series', { type: 'tv', language: 'nl' }],
+    ['more', 'Anime Movies', { anime: '1', type: 'movie' }],
+    ['more', 'Anime on Netflix', { anime: '1', service: 'Netflix' }],
+    ['more', 'Anime on Crunchyroll', { anime: '1', service: 'Crunchyroll' }]
   ];
   defaults.forEach(([page, title, q], i) => run('INSERT INTO rows(page,title,query,position) VALUES(?,?,?,?)', page, title, JSON.stringify(q), i));
 }
 
 // The home page: complete films that play inside the app.
 if (!get(`SELECT 1 FROM rows WHERE page='home'`)) {
-  [['Popular Now', {}], ['Comedy', { genre: 'Comedy' }], ['Horror', { genre: 'Horror' }], ['Science Fiction', { genre: 'Science Fiction' }], ['Crime', { genre: 'Crime' }], ['Thriller', { genre: 'Thriller' }],
+  [['Popular Now', {}], ['Series', { type: 'tv' }], ['Comedy', { genre: 'Comedy' }], ['Horror', { genre: 'Horror' }], ['Science Fiction', { genre: 'Science Fiction' }], ['Crime', { genre: 'Crime' }], ['Thriller', { genre: 'Thriller' }],
     ['Western', { genre: 'Western' }], ['Animation', { genre: 'Animation' }], ['Adventure', { genre: 'Adventure' }], ['Romance', { genre: 'Romance' }], ['Drama', { genre: 'Drama' }], ['War', { genre: 'War' }],
     ['Documentaries', { genre: 'Documentary' }], ['Music', { genre: 'Music' }], ['Newer Free Films', { yearFrom: '1970' }], ['The 1930s to 1960s', { yearFrom: '1930', yearTo: '1969' }], ['Silent Era', { yearTo: '1929' }]]
     .forEach(([title, q], i) => run('INSERT INTO rows(page,title,query,position) VALUES(?,?,?,?)', 'home', title, JSON.stringify({ playable: '1', ...q }), i));

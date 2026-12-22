@@ -224,6 +224,15 @@ test('keyless catalogue: Wikidata, TVmaze and open films', async () => {
   const s = ok(await admin.get(`/api/titles/${show.id}`));
   assert.ok(s.anime); assert.deepEqual(s.seasons.map(x => x.number), [1, 2]);
   assert.equal(ok(await admin.get(`/api/titles/${show.id}/seasons/2`))[0].name, 'Terug');
+  const [news] = await find({ q: 'Universal Newsreels' });
+  const n = ok(await admin.get(`/api/titles/${news.id}`));
+  assert.ok(news.playable); assert.deepEqual(n.seasons.map(x => x.name), ['1942', '1950'], 'an episode without a licence is left out');
+  assert.equal(ok(await admin.get(`/api/titles/${news.id}/seasons/1942`))[0].name, 'Old News');
+  assert.deepEqual(n.sources.map(x => [x.season, x.episode, x.downloadable]), [[1942, 1, true], [1950, 1, true]]);
+  const [habits] = await find({ q: 'Good Habits' });
+  assert.deepEqual(ok(await admin.get(`/api/titles/${habits.id}`)).sources.map(x => x.url.split('/').pop()), ['edu.mp4']);
+  assert.equal((await find({ q: 'Long Film' })).length + (await find({ q: 'Unclear Rights' })).length, 0);
+  for (const p of ['tv', 'anime']) assert.ok(ok(await admin.get(`/api/pages/${p}`)).rows.flatMap(r => r.items).every(t => t.playable), `${p} only shows what plays in the app`);
   const [sprite] = await find({ q: 'Sprite Fright' });
   assert.equal(ok(await admin.get(`/api/titles/${sprite.id}`)).sources[0].kind, 'youtube');
 });

@@ -51,10 +51,13 @@ try {
   });
   await step('zoeken met filters', async () => {
     await page.click('#nav >> text=Search');
-    await page.fill('input[name=q]', 'nachtmerrie');
-    await page.waitForFunction(() => document.querySelectorAll('.grid .card').length === 1);
-    await page.fill('input[name=q]', ''); await page.selectOption('select[name=playable]', '1');
-    await page.waitForFunction(() => document.querySelectorAll('.grid .card').length === 2);
+    const cards = n => page.waitForFunction(n => document.querySelectorAll('.grid .card').length === n, n);
+    // By default only titles that play here are shown; other services are one tap away.
+    assert.equal(await page.inputValue('select[name=playable]'), '1');
+    await cards(2); assert.equal(await page.locator('.grid .free-tag.else').count(), 0);
+    await page.fill('input[name=q]', 'nachtmerrie'); await page.waitForSelector('text=Nothing to play right here');
+    await page.click('button:has-text("Also search Netflix")'); await cards(1);
+    await page.fill('input[name=q]', ''); await page.selectOption('select[name=playable]', '1'); await cards(2);
     await page.screenshot({ path: `${SHOTS}/zoeken.png` });
   });
   await step('detailpagina', async () => {
@@ -157,7 +160,7 @@ try {
     await page.fill('input[placeholder^="Title (empty"]', 'x'); await page.click('button:has-text("Search")');
     await page.click('button:has-text("Import")'); await page.waitForSelector('text=Enable');
     for (const p of ['#/', '#/movies', '#/series', '#/anime', '#/library']) { await page.goto(`${env.base}/${p}`); await page.waitForSelector('main > div'); }
-    await page.goto(`${env.base}/#/anime`); await page.waitForSelector('text=This anime season');
+    await page.goto(`${env.base}/#/more`); await page.waitForSelector('text=This anime season');
   });
   await step('mobiel: geen horizontale overloop', async () => {
     await page.setViewportSize({ width: 390, height: 844 });

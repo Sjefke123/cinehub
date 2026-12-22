@@ -60,6 +60,16 @@ export async function startMocks() {
     if (service === 'img') return res.writeHead(200, { 'content-type': 'image/png' }).end(PNG);
     if (service === 'tmdb') return u.searchParams.get('api_key') === 'testsleutel' ? json(tmdb(path, u.searchParams)) : json({}, 401);
     if (service === 'archive') {
+      const q = u.searchParams.get('q') || '', free = 'http://creativecommons.org/licenses/publicdomain/';
+      const video = (name, length, size = 5e6, format = 'h.264') => ({ name, length: String(length), size: String(size), height: '480', format });
+      if (q.includes('universal_newsreels')) return json({ response: { docs: ['news-b', 'news-a', 'news-x'].map(identifier => ({ identifier, title: identifier })) } });
+      if (q.includes('prelinger')) return json({ response: { docs: [{ identifier: 'edu', title: 'Good Habits', downloads: 1000 }, { identifier: 'edu-part', title: 'Long Film (Part II)' }, { identifier: 'edu-x', title: 'Unclear Rights' }] } });
+      if (/collection:(nasa|computerchronicles|netcafe)/.test(q)) return json({ response: { docs: [] } });
+      if (path === '/metadata/news-a') return json({ metadata: { title: 'Old News, 1942/01/07', date: '1942-01-07', licenseurl: free }, files: [video('a.mp4', 300)] });
+      if (path === '/metadata/news-b') return json({ metadata: { title: 'Later News, 1950/02/03', date: '1950-02-03', licenseurl: free }, files: [video('b.mp4', 300)] });
+      if (path === '/metadata/news-x') return json({ metadata: { title: 'No Licence, 1951/02/03', date: '1951-02-03' }, files: [video('x.mp4', 300)] });
+      if (path === '/metadata/edu') return json({ metadata: { title: 'Good Habits', date: '1949', licenseurl: free }, files: [video('edu_edit.mp4', 600, 9e6, 'HiRes MPEG4'), video('edu.mp4', 600), video('clip.mp4', 40)] });
+      if (path === '/metadata/edu-x') return json({ metadata: { title: 'Unclear Rights', date: '1949' }, files: [video('x.mp4', 600)] });
       if (path === '/advancedsearch.php') return json({ response: { docs: [{ identifier: 'testitem', title: 'Archieffilm', year: 1950, licenseurl: 'http://creativecommons.org/publicdomain/mark/1.0/' },
         { identifier: 'nolicense', title: 'Onbekende rechten', licenseurl: 'https://example.com' }] } });
       if (path === '/metadata/testitem') return json({ metadata: { title: 'Archieffilm', year: '1950', licenseurl: 'http://creativecommons.org/publicdomain/mark/1.0/' }, files: [{ name: 'film.mp4', height: '480', size: '1000' }, { name: 'film.nl.srt' }] });
