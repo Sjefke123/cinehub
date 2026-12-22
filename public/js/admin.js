@@ -105,7 +105,7 @@ const tabs = {
   async homepage(draw) {
     const rows = await call('/rows');
     const edit = r => dialog(r ? 'Edit row' : 'New row', [field('Title', { name: 'title', value: r?.title || '', required: true }),
-      field('Page', { name: 'page', options: [['home', 'Home'], ['free', 'Free'], ['movie', 'Movies'], ['tv', 'Series'], ['anime', 'Anime']], value: r?.page }),
+      field('Page', { name: 'page', options: [['home', 'Home'], ['movie', 'Movies'], ['tv', 'Series'], ['anime', 'Anime'], ['more', 'Other services']], value: r?.page }),
       field('Filter (JSON: type, genre, anime, language, sort, free, playable, yearTo…)', { name: 'query', type: 'textarea', value: r?.query || '{"type":"movie","sort":"popularity"}' }),
       field('Order', { name: 'position', type: 'number', value: r?.position ?? rows.length }), field('Visible', { name: 'enabled', type: 'checkbox', checked: r ? !!r.enabled : true })],
     'Save', async d => { await call(r ? `/rows/${r.id}` : '/rows', r ? 'PUT' : 'POST', d); draw(); });

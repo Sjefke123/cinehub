@@ -132,7 +132,7 @@ A('GET', '/rows', () => all('SELECT * FROM rows ORDER BY page,position,id'));
 function rowInput(body) {
   let q;
   try { q = typeof body.query === 'string' ? JSON.parse(body.query) : body.query; } catch { throw fail(400, 'Filter is not valid JSON'); }
-  if (!String(body.title || '').trim() || !['home', 'free', 'movie', 'tv', 'anime'].includes(body.page) || !q || typeof q !== 'object') throw fail(400, 'Title, page and filter are required');
+  if (!String(body.title || '').trim() || !['home', 'movie', 'tv', 'anime', 'more'].includes(body.page) || !q || typeof q !== 'object') throw fail(400, 'Title, page and filter are required');
   return [body.title.trim(), body.page, JSON.stringify(q), +body.position || 0, body.enabled === false ? 0 : 1];
 }
 A('POST', '/rows', ({ body }) => { run('INSERT INTO rows(title,page,query,position,enabled) VALUES(?,?,?,?,?)', ...rowInput(body)); return { ok: true }; });

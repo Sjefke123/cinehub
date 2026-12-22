@@ -112,12 +112,15 @@ export async function openPlayer(title, source, { offline, onClose } = {}) {
     if (next && !offline) { toast('Next episode starts in 5 seconds'); timers.push(setTimeout(playNext, 5000)); }
   });
   video.addEventListener('click', () => playBtn.click());
+  const tried = new Set();
   let retried = false, relayed = false;
   video.addEventListener('error', () => {
     // Straight from an open archive first, then through our own relay.
     if (!offline && !relayed && video.crossOrigin && source.id) { relayed = true; video.dataset.at = video.currentTime; video.src = `/api/stream/${source.id}`; return; }
     // If our own relay fails, play straight from the source; upscaling is then unavailable.
     if (!offline && !retried && video.src.includes('/api/stream/') && !source.url.startsWith('/')) { retried = true; video.removeAttribute('crossorigin'); upscale.value = '0'; enhance.set(0); video.dataset.at = video.currentTime; video.src = source.url; return; }
+    const other = !offline && variants.find(v => v.id !== source.id && !tried.has(v.id) && tried.add(v.id));
+    if (other) { video.crossOrigin = downloads.openHost(other.url) ? 'anonymous' : null; video.src = direct(other); return; }
     toast('This video cannot be played');
     if (!offline) api(`/report/${source.id}`, { method: 'POST' }).catch(() => {});
   });

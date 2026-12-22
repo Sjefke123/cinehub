@@ -2,7 +2,8 @@
 // Two sources, both located through Wikidata:
 //  - Wikimedia Commons, which only hosts files that are free in the country of origin and in the US.
 //  - The Internet Archive, only for American films that Wikidata records as public domain.
-import { all, get, run, now, log } from './db.js';
+import { get, run, now, log } from './db.js';
+import { youtubeCheck } from './external.js';
 import { sparql, wikidataBatch, wikidataTitle, transaction, openState } from './open.js';
 
 const COMMONS = () => process.env.COMMONS_API || 'https://commons.wikimedia.org/w/api.php';
@@ -60,6 +61,10 @@ export function commonsSources(info) {
 }
 
 function addSource(titleId, s) {
+  if (s.youtube) {
+    if (!get('SELECT 1 FROM sources WHERE title_id=?', titleId)) run(`INSERT INTO sources(title_id,kind,url,label,license,active,status,checked) VALUES(?,'youtube',?,?,?,1,'ok',?)`, titleId, s.youtube, s.label, s.license, now());
+    return;
+  }
   if (get('SELECT 1 FROM sources WHERE url=?', s.url)) return;
   run(`INSERT INTO sources(title_id,kind,url,label,quality,audio,subtitles,license,downloadable,size,active,status,checked) VALUES(?,'mp4',?,?,?,NULL,?,?,1,?,1,'ok',?)`,
     titleId, s.url, s.label, s.height ? `${s.height}p` : 'original', JSON.stringify(s.subtitles || []), s.license, s.size || null, now());
@@ -107,9 +112,28 @@ export async function importFree() {
     if (++done % 50 === 0) openState.step = `Checking the Internet Archive (${done}/${onArchive.size})`;
   });
 
+  await onYoutube(videos).catch(e => { openState.errors++; log('error', 'free', e.message); });
+  return addFilms(videos);
+}
+
+// American public domain films with a complete video on YouTube, shown in YouTube's own player.
+async function onYoutube(videos) {
+  const found = await find('?f wdt:P1651 ?v; wdt:P6216 wd:Q19652; wdt:P495 wd:Q30.');
+  await pool([...found].filter(([film]) => !videos.get(film)?.length), 4, async ([film, f]) => {
+    for (const v of [...f.values].slice(0, 3)) {
+      const video = await youtubeCheck(v);
+      if (!video || FRAGMENT.test(video.title)) continue;
+      videos.set(film, [{ youtube: v, label: 'YouTube', license: `Public domain film · https://www.youtube.com/watch?v=${v}` }]);
+      break;
+    }
+  });
+}
+export async function importYoutube() { const videos = new Map(); await onYoutube(videos); return addFilms(videos); }
+
+async function addFilms(videos) {
   const films = [...videos].filter(([, s]) => s.length), sets = [];
   for (let i = 0; i < films.length; i += 150) sets.push(films.slice(i, i + 150));
-  let count = 0; done = 0;
+  let count = 0, done = 0;
   await pool(sets, 3, async set => {
     const list = await wikidataBatch(set.map(x => x[0]));
     transaction(() => { for (const f of list) {
@@ -117,9 +141,11 @@ export async function importFree() {
       if (!titleId) continue;
       for (const s of videos.get(f.id)) addSource(titleId, s);
       // Without a poster, use a still from the film itself.
-      const still = videos.get(f.id).map(s => s.url.match(/^https:\/\/upload\.wikimedia\.org\/wikipedia\/commons\/(?:transcoded\/)?(\w\/\w\w)\/([^/]+)/)).find(Boolean);
+      const still = videos.get(f.id).map(s => s.url?.match(/^https:\/\/upload\.wikimedia\.org\/wikipedia\/commons\/(?:transcoded\/)?(\w\/\w\w)\/([^/]+)/)).find(Boolean);
       if (still) { const picture = w => `https://upload.wikimedia.org/wikipedia/commons/thumb/${still[1]}/${still[2]}/${w}px--${still[2]}.jpg`;
         run('UPDATE titles SET poster=COALESCE(poster,?), backdrop=COALESCE(backdrop,?) WHERE id=?', picture(500), picture(1280), titleId); }
+      const yt = videos.get(f.id)[0].youtube;
+      if (yt) run('UPDATE titles SET poster=COALESCE(poster,?), backdrop=COALESCE(backdrop,?) WHERE id=?', `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`, `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`, titleId);
       count++; openState.titles++;
     } });
     openState.step = `Adding free films (${++done}/${sets.length})`;

@@ -234,6 +234,8 @@ route('GET', '/api/titles/:id', 'profile', async ({ s, params }) => {
   let similar = (d.similar || []).length ? all(`SELECT t.* FROM titles t WHERE t.source='tmdb' AND t.type=? AND t.ext_id IN (${d.similar.map(() => '?')}) AND ${vis.sql}`,
     t.type, ...d.similar, ...vis.params).map(catalog.card) : [];
   const genre = JSON.parse(t.genres || '[]')[0];
+  // Suggest something that can be watched right here.
+  if (genre) similar = [...catalog.search({ genre, playable: '1' }, s.profile, 18).filter(x => x.id !== t.id && !similar.some(y => y.id === x.id)), ...similar];
   if (!similar.length && genre) similar = catalog.search({ genre, type: t.type }, s.profile, 12).filter(x => x.id !== t.id);
   return {
     ...catalog.card(t), originalName: t.original_name, releaseDate: t.release_date, language: t.language, countries: t.countries,

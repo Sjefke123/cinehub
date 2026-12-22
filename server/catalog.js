@@ -19,7 +19,7 @@ export function index(id) {
 
 export function card(t) {
   return { id: t.id, type: t.type, name: t.name, poster: t.poster, backdrop: t.backdrop, year: t.year, rating: t.rating,
-    overview: t.overview, age: t.age, certification: t.certification, anime: !!t.anime, playable: !!t.playable, genres: JSON.parse(t.genres || '[]') };
+    overview: t.overview, age: t.age, certification: t.certification, anime: !!t.anime, playable: !!(t.playable ?? get(`SELECT 1 n FROM titles t WHERE t.id=? AND ${PLAYABLE}`, t.id)), genres: JSON.parse(t.genres || '[]') };
 }
 
 // Every read of the catalogue goes through this, so a kids profile can never see unrated or too-old titles.
@@ -52,7 +52,7 @@ export function search(q, profile, limit = 40, offset = 0) {
   if (terms) {
     from = 'titles_fts f JOIN titles t ON t.id=f.rowid';
     add('titles_fts MATCH ?', terms.map(w => `"${w}"*`).join(' '));
-    if (!q.sort) { order = '(t.name=? COLLATE NOCASE) DESC, bm25(titles_fts,10,6,2,2) - t.popularity/20'; orderParams.push(String(q.q).trim()); }
+    if (!q.sort) { order = 'playable DESC, (t.name=? COLLATE NOCASE) DESC, bm25(titles_fts,10,6,2,2) - t.popularity/20'; orderParams.push(String(q.q).trim()); }
   }
   if (q.type === 'movie' || q.type === 'tv') add('t.type=?', q.type);
   if (q.poster === '1') add('t.poster IS NOT NULL');
@@ -103,7 +103,7 @@ export function recommendations(profile) {
   for (const s of seen) for (const g of JSON.parse(s.genres || '[]')) weight[g] = (weight[g] || 0) + 1;
   const skip = new Set(seen.map(s => s.id));
   const vis = visibility(profile);
-  return all(`SELECT t.* FROM titles t WHERE ${vis.sql} ORDER BY t.popularity DESC LIMIT 1500`, ...vis.params)
+  return all(`SELECT t.*, 1 playable FROM titles t WHERE ${vis.sql} AND ${PLAYABLE} ORDER BY t.popularity DESC LIMIT 1500`, ...vis.params)
     .filter(t => !skip.has(t.id))
     .map(t => ({ t, score: JSON.parse(t.genres || '[]').reduce((n, g) => n + (weight[g] || 0), 0) + (t.rating || 0) / 10 }))
     .filter(x => x.score >= 1).sort((a, b) => b.score - a.score).slice(0, 20).map(x => card(x.t));
@@ -123,10 +123,10 @@ function sharedPage(name, profile) {
     const items = search({ poster: '1', ...query }, profile, 24); // rows show pictures; "See all" lists everything
     if (items.length) rows.push({ title: r.title, query, items });
   }
-  const base = name === 'movie' ? { type: 'movie' } : name === 'tv' ? { type: 'tv' } : name === 'anime' ? { anime: '1' } : name === 'free' ? { playable: '1' } : {};
+  const base = name === 'movie' ? { type: 'movie', playable: '1' } : name === 'tv' ? { type: 'tv' } : name === 'anime' ? { anime: '1' } : name === 'home' ? { playable: '1' } : {};
   const candidates = search({ ...base, poster: '1' }, profile, 100).filter(t => t.backdrop);
   const pinned = candidates.filter(t => get('SELECT featured FROM titles WHERE id=?', t.id).featured);
-  const top10 = name === 'anime' ? [] : search({ ...base, poster: '1' }, profile, 10);
+  const top10 = ['anime', 'more'].includes(name) ? [] : search({ ...base, poster: '1' }, profile, 10);
   const page = { rows, pool: pinned.length ? pinned : candidates.slice(0, 10), top10: top10.length === 10 ? top10 : [], until: now() + 5 * 60e3 };
   if (rows.length) pages.set(key, page);
   return page;

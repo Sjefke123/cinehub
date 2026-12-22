@@ -15,10 +15,10 @@ function drawNav(path) {
   if (!me?.profile) { tabs.replaceChildren(); return nav.replaceChildren(); }
   const link = (href, text, tab) => h('a', { href, class: `${path === href.slice(1) ? 'on' : ''}${tab ? ' in-tabs' : ''}` }, text);
   // On phones the five main places sit in a bar at the bottom, within reach of the thumb.
-  tabs.replaceChildren(...[['#/', '⌂', 'Home'], ['#/free', '▶', 'Free'], ['#/search', '⌕', 'Search'], ['#/library', '♥', 'My List'], ['#/downloads', '⬇', 'Downloads']]
+  tabs.replaceChildren(...[['#/', '⌂', 'Home'], ['#/movies', '▶', 'Movies'], ['#/search', '⌕', 'Search'], ['#/library', '♥', 'My List'], ['#/downloads', '⬇', 'Downloads']]
     .map(([href, icon, text]) => h('a', { href, class: path === href.slice(1) ? 'on' : '' }, h('i', { 'aria-hidden': 'true' }, icon), text)));
   nav.replaceChildren(h('a', { class: 'brand', href: '#/' }, me.site),
-    h('nav', {}, link('#/', 'Home', true), link('#/free', 'Free', true), link('#/movies', 'Movies'), link('#/series', 'Series'), link('#/anime', 'Anime'), link('#/search', '🔍 Search', true), link('#/library', 'My List', true), link('#/downloads', 'Downloads', true),
+    h('nav', {}, link('#/', 'Home', true), link('#/movies', 'Movies', true), link('#/series', 'Series'), link('#/anime', 'Anime'), link('#/more', 'Netflix & more'), link('#/search', '🔍 Search', true), link('#/library', 'My List', true), link('#/downloads', 'Downloads', true),
       me.user.role === 'admin' && !me.profile.kids && link('#/admin', 'Admin')),
     h('a', { href: '#/profiles', 'aria-label': 'Profiles' }, views.avatar(me.profile)));
 }
@@ -40,8 +40,8 @@ async function render() {
     if (me.offline) content = await views.downloadsPage(null, ctx);
     else if (!me.user) content = views.authPage(['register', 'forgot', 'reset'].includes(a) ? a : 'login', ctx);
     else if (!me.profile || a === 'profiles') content = views.profilesPage(null, ctx);
-    else if (!a) content = await views.browse('home', ctx);
-    else if (a === 'free') content = await views.browse('free', ctx);
+    else if (!a || a === 'free') content = await views.browse('home', ctx);
+    else if (a === 'more') content = await views.browse('more', ctx);
     else if (a === 'movies') content = await views.browse('movie', ctx);
     else if (a === 'series') content = await views.browse('tv', ctx);
     else if (a === 'anime') content = await views.browse('anime', ctx);
@@ -60,7 +60,7 @@ async function render() {
   shown = location.hash;
   drawNav(path);
   view.replaceChildren(content);
-  if (!qs) window.scrollTo(0, [undefined, '', 'free', 'movies', 'series', 'anime'].includes(a) && positions.get(shown) || 0);
+  if (!qs) window.scrollTo(0, [undefined, '', 'more', 'movies', 'series', 'anime'].includes(a) && positions.get(shown) || 0);
 }
 
 async function reload() {
@@ -82,7 +82,7 @@ async function reload() {
   downloads.resumeAll().catch(() => {});
   // Fetch the other main pages quietly so switching is immediate.
   const later = window.requestIdleCallback || (f => setTimeout(f, 1500));
-  later(async () => { for (const p of ['home', 'free', 'movie', 'tv', 'anime']) await cachedApi(`/pages/${p}`).catch(() => {}); });
+  later(async () => { for (const p of ['home', 'movie', 'tv', 'anime', 'more']) await cachedApi(`/pages/${p}`).catch(() => {}); });
 }
 
 async function syncPending() {

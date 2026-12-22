@@ -45,7 +45,7 @@ try {
     await page.fill('input[name=email]', 'kijker@test.nl'); await page.fill('input[name=password]', 'geheim123');
     await page.click('button:has-text("Create account")');
     await page.click('button:has-text("kijker")');
-    await page.waitForSelector('.hero'); await page.waitForSelector('text=Trending Movies');
+    await page.waitForSelector('text=Popular Now'); await page.click('#nav >> text=Netflix & more'); await page.waitForSelector('text=Trending Movies');
     await page.screenshot({ path: `${SHOTS}/home.png` });
   });
   await step('zoeken met filters', async () => {
@@ -57,6 +57,9 @@ try {
     await page.screenshot({ path: `${SHOTS}/zoeken.png` });
   });
   await step('detailpagina', async () => {
+    // Opening a title while a typed search is still pending must not pull the viewer back to the search page.
+    await page.fill('input[name=q]', 'alfa'); await page.evaluate(id => { location.hash = `#/title/${id}`; }, film);
+    await page.waitForTimeout(600); assert.match(page.url(), /#\/title\//);
     await page.goto(`${env.base}/#/title/${film}`);
     await page.waitForSelector('text=Testdienst Gratis'); await page.waitForSelector('text=Rik Testregisseur');
     await page.waitForSelector('text=Teststudio'); await page.click('.photos button >> nth=1');
@@ -126,7 +129,7 @@ try {
     await page.fill('dialog input[name=name]', 'Junior'); await page.check('dialog input[name=kids]');
     await page.click('dialog button:has-text("Save")');
     await page.click('button:has-text("Junior")');
-    await page.waitForSelector('text=Trending Movies');
+    await page.click('#nav >> text=Netflix & more'); await page.waitForSelector('text=Trending Movies');
     assert.equal(await page.locator('text=Testfilm Nachtmerrie').count(), 0);
     await page.goto(`${env.base}/#/profiles`);
     await page.click('button:has-text("kijker")');

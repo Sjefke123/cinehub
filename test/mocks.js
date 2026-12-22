@@ -79,7 +79,7 @@ export async function startMocks() {
       const q = new URLSearchParams(body).get('query'), f = { value: 'http://www.wikidata.org/entity/Q1' }, v = x => ({ value: x });
       const wd = p => v(`http://www.wikidata.org/prop/direct/${p}`);
       if (q.includes('wdt:P10 ')) return json({ results: { bindings: ['Heel.webm', 'Heel_trailer.webm', 'Kort.webm'].map(n => ({ f, v: v(`http://commons.wikimedia.org/wiki/Special:FilePath/${n}`), len: v('90') })) } });
-      if (q.includes('wdt:P724 ')) return json({ results: { bindings: [] } });
+      if (/wdt:P724 |wdt:P1651 /.test(q)) return json({ results: { bindings: [] } });
       const bindings = q.includes('?mul') ? [{ f, links: v('120'), en: v('Wikifilm'), den: v('1999 film') }]
         : q.includes('?code') ? [{ f, p: wd('P4947'), v: v('999') }, { f, p: wd('P1874'), v: v('123') }, { f, p: wd('P136'), v: v('x'), en: v('horror film') }, { f, p: wd('P57'), v: v('x'), en: v('Wiki Regisseur') }, { f, p: wd('P577'), v: v('1999-05-05T00:00:00Z') }, { f, p: wd('P1657'), v: v('x'), en: v('R') }]
         : [{ f }];

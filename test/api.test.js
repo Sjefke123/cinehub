@@ -105,7 +105,14 @@ test('progress, lists, continue watching, recommendations', async () => {
   assert.equal(lib.continue[0].percent, 53); assert.equal(lib.watchlist.length, 1); assert.equal(lib.history.length, 1);
   const home = ok(await user.get('/api/pages/home'));
   assert.equal(home.rows[0].title, 'Continue Watching');
-  assert.ok(home.rows.some(r => r.title === 'Recommended for You'));
+  assert.ok(!home.rows.some(r => r.title === 'Recommended for You'), 'nothing is recommended that cannot be played here');
+  assert.ok(home.rows.flatMap(r => r.items).every(t => t.playable), 'home only shows what plays in the app');
+  const other = ok(await user.get('/api/search?q=keuring')).results[0]; assert.equal(other.playable, false);
+  const src = ok(await admin.post('/api/admin/sources', { titleId: other.id, kind: 'youtube', url: 'https://youtu.be/aqz-KE-bpKQ', license: 'test' }));
+  const again = ok(await user.get('/api/pages/home'));
+  assert.deepEqual(again.rows.find(r => r.title === 'Recommended for You').items.map(t => [t.id, t.playable]), [[other.id, true]]);
+  ok(await admin.del(`/api/admin/sources/${src.id}`));
+  assert.ok(ok(await user.get('/api/pages/more')).rows.some(r => r.title === 'Trending Movies'));
 });
 
 test('kids profile cannot reach unsuitable content in any way', async () => {
@@ -209,7 +216,7 @@ test('keyless catalogue: Wikidata, TVmaze and open films', async () => {
   assert.ok(d.searchLinks.some(l => l.name === 'YouTube'));
   assert.deepEqual(d.sources.map(s => [s.quality, s.downloadable, s.url.includes('/Heel.webm/')]), [['720p', true, true], ['480p', true, true]], 'only the complete film, not a trailer, fragment or 9 GB original');
   assert.match(d.sources[0].license, /^Public domain/); assert.match(d.poster, /thumb\/a\/ab\/Heel\.webm/);
-  assert.ok(ok(await admin.get('/api/pages/free')).rows[0].items.some(t => t.id === film.id));
+  assert.ok(ok(await admin.get('/api/pages/home')).rows.some(r => r.items.some(t => t.id === film.id && t.playable)));
   run('DELETE FROM sources WHERE title_id=?', film.id);
   assert.ok(!(await find({ available: '1' })).some(t => t.id === film.id), 'a service page is not a claim of availability');
   assert.equal((await find({ service: 'Netflix' })).length, 2);

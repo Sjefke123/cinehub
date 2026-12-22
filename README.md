@@ -27,7 +27,7 @@ Voor uploads met opschaling moet `ffmpeg` op de server staan.
 
 ## Gratis films
 
-De pagina **Free** toont ruim 4.000 volledige films die in de app zelf spelen. Ze komen van Wikimedia Commons (alleen vrije bestanden) en het Internet Archive (alleen Amerikaanse films die Wikidata als publiek domein vastlegt). De licentie en bron staan bij elke film. De server vult de lijst wekelijks aan. Klopt een recht volgens jou niet, zet de bron dan uit onder **Admin**.
+De pagina's **Home** en **Movies** tonen ruim 4.000 volledige films die in de app zelf spelen. Ze komen van Wikimedia Commons (alleen vrije bestanden) en het Internet Archive (alleen Amerikaanse films die Wikidata als publiek domein vastlegt; een deel daarvan via de YouTube-speler). Titels van andere diensten staan apart onder **Series**, **Anime** en **Netflix & more**. De licentie en bron staan bij elke film. De server vult de lijst wekelijks aan. Klopt een recht volgens jou niet, zet de bron dan uit onder **Admin**.
 
 ## Online zetten
 

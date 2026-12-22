@@ -20,6 +20,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   } catch { throw Object.assign(new Error('No connection to the server'), { offline: true }); }
   const data = await res.json().catch(() => null);
   if (!res.ok) throw Object.assign(new Error(data?.error || `Error ${res.status}`), { status: res.status });
+  if (method !== 'GET') ahead = null; // fetched before this change, so out of date
   return data;
 }
 
@@ -70,7 +71,7 @@ export const poster = t => { if (!t.poster) return tile(t); const img = h('img',
 export const card = (t, rank) => h('a', { class: `card${typeof rank === 'number' ? ' ranked' : ''}`, href: `#/title/${t.id}`,
   onpointerenter: e => { clearTimeout(resting); if (e.pointerType === 'mouse') resting = setTimeout(() => prefetch(t.id), 150); }, onpointerleave: () => clearTimeout(resting) },
   typeof rank === 'number' && h('b', { class: 'rank', 'aria-label': `Number ${rank + 1}` }, rank + 1),
-  h('div', { class: 'art' }, poster(t), t.playable && h('i', { class: 'free-tag' }, 'FREE'), h('div', { class: 'over' }, h('strong', {}, t.name), h('small', {}, facts(t)), h('small', {}, (t.genres || []).slice(0, 2).join(' · ')))),
+  h('div', { class: 'art' }, poster(t), h('i', { class: `free-tag${t.playable ? '' : ' else'}` }, t.playable ? '▶ PLAY' : 'OTHER SITE ↗'), h('div', { class: 'over' }, h('strong', {}, t.name), h('small', {}, facts(t)), h('small', {}, (t.genres || []).slice(0, 2).join(' · ')))),
   t.percent !== undefined && h('div', { class: 'bar' }, h('i', { style: `width:${t.percent}%` })),
   h('span', {}, t.name), h('small', {}, facts(t)));
 export function strip(items) {

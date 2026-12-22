@@ -23,7 +23,7 @@ function billboard(items) {
     at = i; const t = items[i];
     box.replaceChildren(h('div', { class: 'art-bg', bg: t.backdrop }), h('div', { class: 'copy' }, h('h1', {}, t.name),
       meta(t.year, t.rating && `★ ${t.rating.toFixed(1)}`, t.certification && h('span', { class: 'badge' }, t.certification), t.genres.slice(0, 3).join(' · ')),
-      h('p', {}, t.overview), h('div', { class: 'actions' }, h('a', { class: 'btn primary', href: `#/title/${t.id}` }, 'More info'),
+      h('p', {}, t.overview), h('div', { class: 'actions' }, h('a', { class: 'btn primary', href: `#/title/${t.id}${t.playable ? '?play=1' : ''}` }, t.playable ? '▶ Play' : 'More info'),
         h('button', { onclick: guard(async () => { await api(`/lists/watchlist/${t.id}`, { method: 'PUT' }); toast('Added to your list'); }) }, '+ My List'))), items.length > 1 && dots);
     [...dots.children].forEach((d, n) => d.classList.toggle('on', n === i));
   };
@@ -46,12 +46,13 @@ export async function browse(name, { go }) {
   const seasonal = h('div');
   if (name === 'anime') cachedApi('/anime/season').then(season => season.length && seasonal.replaceChildren(seasonRow(season, go))).catch(() => {});
   return page(
-    data.heroes.length ? billboard(data.heroes) : h('h1', { class: 'pad' }, { home: 'Welcome', free: 'Free', movie: 'Movies', tv: 'Series', anime: 'Anime' }[name]),
-    data.top10.length > 0 && row(`Top 10 ${{ home: 'Most Popular', free: 'Free Films', movie: 'Movies', tv: 'Series' }[name]}`, data.top10, null, true),
+    data.heroes.length ? billboard(data.heroes) : h('h1', { class: 'pad' }, { home: 'Welcome', movie: 'Movies', tv: 'Series', anime: 'Anime', more: 'Other services' }[name]),
+    data.top10.length > 0 && row(`Top 10 ${{ home: 'Most Popular', movie: 'Movies', tv: 'Series' }[name]}`, data.top10, null, true),
     setupHint(),
+    ['tv', 'anime', 'more'].includes(name) && h('p', { class: 'pad notice' }, 'These titles play at Netflix, Disney Plus and other services, not in this app. ', h('a', { href: '#/' }, 'Watch films right here ›')),
     data.rows.map(r => row(r.title, r.items, r.query && `#/search?${new URLSearchParams(r.query)}`)),
     seasonal,
-    name === 'free' && h('section', { class: 'pad' }, h('h2', {}, 'More free and legal places to watch'), h('p', { class: 'muted' }, 'These play in their own app or website. Some ask for a free account or show ads.'),
+    name === 'more' && h('section', { class: 'pad' }, h('h2', {}, 'More free and legal places to watch'), h('p', { class: 'muted' }, 'These play in their own app or website. Some ask for a free account or show ads.'),
       h('div', { class: 'actions' }, [['NPO Start', 'https://npo.nl/start'], ['Plex', 'https://watch.plex.tv'], ['Rakuten TV', 'https://www.rakuten.tv/nl'], ['ARTE', 'https://www.arte.tv/en/'], ['YouTube', 'https://www.youtube.com'], ['Internet Archive', 'https://archive.org/details/movies']]
         .map(([n, u]) => external(u, `${n} ↗`, 'btn')))),
     !data.rows.length && h('p', { class: 'pad muted' }, 'Nothing here yet.')
@@ -78,6 +79,7 @@ export async function searchPage(_, { params }) {
     select('sort', [['', 'Relevance'], ['popularity', 'Popularity'], ['rating', 'Rating'], ['newest', 'Newest'], ['oldest', 'Oldest'], ['name', 'A–Z']]))));
   let seq = 0, offset = 0;
   async function run(reset) {
+    if (!location.hash.startsWith('#/search')) return; // the viewer already opened something else
     const n = ++seq;
     offset = reset ? 0 : offset + 40;
     const query = Object.fromEntries(Object.entries(formData(form)).filter(([, v]) => v));
@@ -155,6 +157,7 @@ export async function titlePage(id, { go, params, refresh }) {
   if (t.type === 'tv' && seasons.length) await showSeason(seasons[0].number);
 
   const trailer = h('div');
+  if (main && params?.get('play')) { history.replaceState(null, '', `#/title/${t.id}`); setTimeout(() => play(main), 0); }
   return page(
     h('div', { class: 'hero', bg: t.backdrop || '' }, h('div', { style: 'display:flex;gap:24px;align-items:flex-end;max-width:900px;flex-wrap:wrap' },
       h('div', { style: 'width:170px' }, poster(t)),
@@ -163,6 +166,7 @@ export async function titlePage(id, { go, params, refresh }) {
         meta(t.releaseDate || t.year, t.runtime && `${t.runtime} min`, t.rating && `★ ${t.rating.toFixed(1)}`,
           h('span', { class: 'badge' }, t.certification ? `Rated ${t.certification}` : 'No age rating'), t.genres.join(' · ')),
         h('div', { class: 'actions' },
+          !main && h('a', { class: 'btn', href: '#where', onclick: e => { e.preventDefault(); document.getElementById('where').scrollIntoView({ behavior: 'smooth' }); } }, 'Not in this app: see where to watch'),
           main && h('button', { class: 'primary', onclick: () => play(main) }, t.progress.length ? '▶ Continue watching' : '▶ Play'),
           t.trailer && h('button', { onclick: () => trailer.replaceChildren(h('iframe', { src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(t.trailer)}?autoplay=1`, title: 'Trailer', allow: 'autoplay; fullscreen; encrypted-media', allowfullscreen: true, style: 'width:100%;max-width:800px;aspect-ratio:16/9;border:0;border-radius:12px' })) }, 'Trailer'),
           toggle('watchlist', '✓ In My List', '+ My List'), toggle('favorites', '♥ Favorite', '♡ Favorite'))))),
@@ -174,7 +178,7 @@ export async function titlePage(id, { go, params, refresh }) {
       t.photos.length > 0 && h('div', {}, h('h2', {}, 'Photos'), h('div', { class: 'photos' }, t.photos.map((p, i) =>
         h('button', { 'aria-label': `Photo ${i + 1} of ${t.name}, enlarge`, onclick: () => photoViewer(t, i) }, h('img', { src: p.thumb, alt: '', loading: 'lazy', onerror: e => { const other = p.thumb.replace('//upload.', '//thumb.'); if (e.target.src !== other) e.target.src = other; else e.target.parentNode.hidden = true; } }))))),
 
-      h('h2', {}, `Where to watch (${t.region})`),
+      h('h2', { id: 'where' }, `Where to watch (${t.region})`),
       h('div', { class: 'panel' },
         t.sources.filter(s => !s.episode).map(s => h('div', { class: 'line' }, h('div', {}, h('b', {}, `In this app · ${s.label || s.kind} ${s.quality || ''}`),
           h('div', { class: 'muted' }, 'Licence: ', licence(s.license)), h('div', { class: 'muted' }, `Audio: ${s.audio || 'not stated'} · Subtitles: ${s.subtitles.map(x => x.label).join(', ') || 'none'}`)),
@@ -195,7 +199,7 @@ export async function titlePage(id, { go, params, refresh }) {
       t.cast.length > 0 && h('div', {}, h('h2', {}, 'Cast'), h('div', { class: 'cast' }, t.cast.map(c => h('a', { href: `#/search?${new URLSearchParams({ actor: c.name })}` },
         h('div', {}, c.photo && h('img', { src: c.photo, alt: '', loading: 'lazy' }), h('b', {}, c.name), h('div', { class: 'muted' }, c.character || ''))))))),
     t.credit && h('p', { class: 'pad muted' }, 'Data and photos: ', h('a', { href: t.credit.url, target: '_blank', rel: 'noopener' }, t.credit.name)),
-    t.similar.length > 0 && row('More like this', t.similar));
+    t.similar.length > 0 && row(main ? 'More like this' : 'Watch these right here instead', t.similar));
 }
 
 export async function libraryPage() {
