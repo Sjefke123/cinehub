@@ -5,6 +5,7 @@ import { upsertTitle } from './catalog.js';
 import { transaction, sparql } from './open.js';
 import { pool } from './free.js';
 import { importAnime } from './anime.js';
+import { importLibrary } from './library.js';
 import { youtubeCheck, embeddable } from './external.js';
 
 const FEEDS = () => process.env.YOUTUBE_BASE || 'https://www.youtube.com';
@@ -215,6 +216,7 @@ export async function importChannels() {
   let count = 0;
   for (const c of CHANNELS) count += await (c.kind === 'film' ? films(c) : series(c)).catch(e => { log('warn', 'channels', `${c.id}: ${e.message}`); return 0; });
   count += await importAnime();
+  count += importLibrary();
   dress();
   log('info', 'channels', `${count} new videos from official channels`);
   return count;

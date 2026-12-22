@@ -263,6 +263,20 @@ test('anime: single official episodes are attached to the real series and labell
   delete EPISODES[7]; assert.deepEqual(Object.keys(EPISODES), before); run('DELETE FROM sources WHERE title_id=?', id); run('DELETE FROM episodes_fts WHERE title_id=?', id);
 });
 
+test('library: long lists are added once, numbered and in parts', async () => {
+  const { importLibrary } = await import('../server/library.js'), { writeFileSync } = await import('node:fs'), { get, run } = await import('../server/db.js');
+  const file = `${process.env.DATA_DIR}/library.json`, twin = get(`SELECT id FROM titles WHERE source='tvmaze' AND ext_id='7'`).id;
+  const loose = Array.from({ length: 52 }, (_, i) => [`loose${String(i).padStart(6, '0')}`, 0, 0, `Loose ${i}`, 22, 0]);
+  writeFileSync(file, JSON.stringify({ series: [{ key: 'lib-test', name: 'Testbieb', genres: ['Family'], about: 'x', kids: 6, maze: '7', videos: [['numbered001', 2, 3, 'Numbered', 22, 0], ...loose, ['several0001', 0, 0, 'Five episodes', 110, 1]] }], films: [] }));
+  assert.equal(importLibrary(file), 54); assert.equal(importLibrary(file), 0);
+  const [found] = ok(await admin.get('/api/search?q=Testbieb')).results, t = ok(await admin.get(`/api/titles/${found.id}`));
+  assert.deepEqual(t.seasons.map(s => s.name), ['Season 2', 'More episodes 1–50', 'More episodes 51–100', 'Collections']);
+  assert.equal(ok(await admin.get(`/api/titles/${found.id}/seasons/101`)).length, 50);
+  assert.equal(ok(await admin.post('/api/play', { titleId: found.id, season: 2, episode: 3 })).source.url, 'numbered001');
+  assert.equal(get('SELECT hidden h FROM titles WHERE id=?', twin).h, 1, 'the same series is not listed twice');
+  run('UPDATE titles SET hidden=0 WHERE id=?', twin); run('DELETE FROM sources WHERE title_id=?', found.id); run('DELETE FROM titles WHERE id=?', found.id); run('DELETE FROM titles_fts WHERE rowid=?', found.id); run('DELETE FROM episodes_fts WHERE title_id=?', found.id);
+});
+
 test('playback picks the best working source and explains when nothing plays', async () => {
   const media = `${env.mocks.base}/media`, { run, get } = await import('../server/db.js');
   const film = ok(await admin.post('/api/admin/titles', { name: 'Bronnenfilm', type: 'movie' })).id;

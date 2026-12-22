@@ -30,6 +30,7 @@ Voor uploads met opschaling moet `ffmpeg` op de server staan.
 Elke kaart zegt eerlijk wat je krijgt: **PLAY** (hele film of aflevering), **CLIPS** (korte fragmenten), **TRAILER** of **OTHER SITE** (opent bij de dienst zelf). De bronnen:
 
 - **Bekende anime** (`server/anime.js`): losse afleveringen en hele seizoenen die de uitgever zelf gratis op YouTube zet (Crunchyroll, RetroCrush, TMS, It's Anime). De kaart toont hoeveel afleveringen hier spelen.
+- **Lange lijsten** (`server/library.js`, `seed/library.json.gz`): ruim 10.000 hele afleveringen en een paar bekende films van de eigen kanalen van de uitgevers, per serie en per seizoen.
 - **Officiële YouTube-kanalen** (`server/channels.js`): films, afleveringen en trailers van de maker zelf, in de speler van YouTube. Elke dag komen nieuwe video's erbij. Een video komt er alleen in als YouTube zegt dat hij op andere sites mag spelen, in het land van de server.
 - **Wikimedia Commons en Internet Archive** (`server/free.js`): vrije films vanaf 2000 in HD, ook te downloaden.
 
