@@ -89,7 +89,7 @@ button.primary,.btn.primary,.tabs a.on{background:var(--accent);color:var(--ink)
 .card:hover,.card:focus-visible{transform:scale(1.06)}
 .art{position:relative;border-radius:var(--r);overflow:hidden}.art .poster{display:block}.art div.poster{display:grid}
 .over{position:absolute;inset:0;padding:12px;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;background:linear-gradient(0deg,#0a0c0ff2,transparent 65%);opacity:0;transition:opacity .2s}
-.card:hover .over,.card:focus-visible .over{opacity:1}
+@media(hover:hover){.card:hover .over,.card:focus-visible .over{opacity:1}}
 .card.ranked{flex-basis:clamp(190px,20vw,290px);display:grid;grid-template-columns:42% 58%}.card.ranked>span,.card.ranked>small{display:none}
 .rank{align-self:end;justify-self:end;font-size:clamp(100px,12vw,180px);line-height:.78;font-weight:900;letter-spacing:-.09em;color:var(--bg);-webkit-text-stroke:3px var(--accent);margin-right:-4px}
 .gate{position:relative;min-height:100vh;display:grid;place-items:center;overflow:hidden}.gate .form{position:relative;z-index:1;width:min(400px,92vw);margin:24px 0;background:#14181df5;border:1px solid var(--line)}.gate h2{margin:0}
@@ -107,3 +107,26 @@ button.primary,.btn.primary,.tabs a.on{background:var(--accent);color:var(--ink)
 body::before{content:"";position:fixed;top:0;left:0;height:3px;width:100%;background:var(--accent);z-index:60;transform:scaleX(0);transform-origin:left}
 body.loading::before{transform:scaleX(.8);transition:transform 1.5s .15s}
 .poster.text+.over{display:none}
+/* Equal cards, whatever the length of the title or the shape of the picture */
+.strip{align-items:flex-start}.card{min-width:0}.art{aspect-ratio:2/3}.art .poster{height:100%}
+img.poster[src*="hqdefault"]{transform:scale(1.75)}
+.free-tag{position:absolute;left:8px;top:8px;background:var(--accent);color:var(--ink);font:800 11px/1 system-ui,sans-serif;padding:5px 7px;border-radius:6px;letter-spacing:.04em}
+.more-filters{flex-basis:100%}.more-filters>div{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.more-filters summary{cursor:pointer;color:var(--accent);padding:6px 0}
+#tabs{display:none}
+@media(hover:none){.card:hover{transform:none;box-shadow:none}}
+@media(max-width:640px){
+body{font-size:17px;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+#nav{background:var(--bg);padding-bottom:4px}#nav nav{gap:26px}#nav nav a{font-size:18px;font-weight:600;padding:9px 0}#nav nav .in-tabs{display:none}.avatar{width:42px;height:42px}#nav .brand{font-size:27px}
+#tabs:not(:empty){position:fixed;left:0;right:0;bottom:0;z-index:25;display:flex;background:#101418;border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+#tabs a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12.5px;font-weight:600;color:var(--muted);padding:5px 0}#tabs i{font:normal 24px/26px system-ui,sans-serif}#tabs a.on{color:var(--accent)}
+h2{font-size:23px}.all{font-size:16px;padding:8px 0}
+.card{flex-basis:42vw}.card.ranked{flex-basis:62vw}.rank{font-size:150px}.card span{font-size:16px}.card small{font-size:14px}.free-tag{font-size:13px}
+.grid{grid-template-columns:1fr 1fr;gap:18px 14px}.row{contain-intrinsic-size:auto 390px}
+button,.btn,input:not([type=checkbox],[type=range]),select{min-height:48px;font-size:17px}button.small,.btn.small{min-height:44px;font-size:16px;padding:8px 14px}
+.dots button{min-height:0}.hero .actions .primary{flex:1;justify-content:center}
+.filters input,.filters select,.more-filters select,.more-filters input{width:calc(50% - 4px)}.filters input.q{flex-basis:100%;min-height:54px}.more-filters summary{font-size:18px;padding:10px 0}
+label{font-size:16px}input[type=checkbox]{width:22px;height:22px}.badge{font-size:14px}.cast div{flex-basis:120px;font-size:15px}.cast img{width:120px;height:156px}.hero.billboard p{-webkit-line-clamp:3}
+#toast{bottom:calc(90px + env(safe-area-inset-bottom))!important}
+}
+.line>div{min-width:0;overflow-wrap:anywhere}[hidden]{display:none!important}
+.player.buffering::after{content:"";position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px;border:5px solid #ffffff40;border-top-color:var(--accent);border-radius:50%;animation:turn .9s linear infinite;pointer-events:none;z-index:2}@keyframes turn{to{transform:rotate(1turn)}}

@@ -43,6 +43,13 @@ export async function takeTitle(id) {
   return hit && String(hit.id) === String(id) && Date.now() - hit.at < 20e3 && await hit.data || api(`/titles/${id}`);
 }
 
+// Text size chosen by the viewer, kept on this device.
+export const textSize = {
+  get value() { return localStorage.getItem('size') || '1'; },
+  set value(v) { localStorage.setItem('size', v); this.apply(); },
+  apply() { document.documentElement.style.zoom = this.value; }
+};
+
 let timer;
 export function toast(message) {
   const t = document.getElementById('toast');
@@ -63,7 +70,7 @@ export const poster = t => { if (!t.poster) return tile(t); const img = h('img',
 export const card = (t, rank) => h('a', { class: `card${typeof rank === 'number' ? ' ranked' : ''}`, href: `#/title/${t.id}`,
   onpointerenter: e => { clearTimeout(resting); if (e.pointerType === 'mouse') resting = setTimeout(() => prefetch(t.id), 150); }, onpointerleave: () => clearTimeout(resting) },
   typeof rank === 'number' && h('b', { class: 'rank', 'aria-label': `Number ${rank + 1}` }, rank + 1),
-  h('div', { class: 'art' }, poster(t), h('div', { class: 'over' }, h('strong', {}, t.name), h('small', {}, facts(t)), h('small', {}, (t.genres || []).slice(0, 2).join(' · ')))),
+  h('div', { class: 'art' }, poster(t), t.playable && h('i', { class: 'free-tag' }, 'FREE'), h('div', { class: 'over' }, h('strong', {}, t.name), h('small', {}, facts(t)), h('small', {}, (t.genres || []).slice(0, 2).join(' · ')))),
   t.percent !== undefined && h('div', { class: 'bar' }, h('i', { style: `width:${t.percent}%` })),
   h('span', {}, t.name), h('small', {}, facts(t)));
 export function strip(items) {
@@ -74,7 +81,7 @@ export function strip(items) {
 }
 export const row = (title, items, more, ranked) => h('section', { class: 'row' }, h('h2', { class: 'pad' }, title, more && h('a', { class: 'all', href: more }, 'See all ›')),
   strip(items.map((t, i) => card(t, ranked ? i : null))));
-export const grid = items => h('div', { class: 'grid' }, items.map(card));
+export const grid = items => h('div', { class: 'grid' }, items.map(t => card(t)));
 
 export function field(label, props) {
   const input = props.options ? h('select', { name: props.name }, props.options.map(([v, t]) => h('option', { value: v, selected: String(v) === String(props.value ?? '') }, t)))

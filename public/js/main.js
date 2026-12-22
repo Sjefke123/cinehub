@@ -1,20 +1,24 @@
 import * as downloads from './downloads.js';
-import { h, api, toast, cachedApi, forgetPages } from './ui.js';
+import { h, api, toast, cachedApi, forgetPages, textSize } from './ui.js';
 import * as views from './views.js';
 import { adminPage } from './admin.js';
 import { closePlayer } from './player.js';
 
-const view = document.getElementById('view'), nav = document.getElementById('nav');
+const view = document.getElementById('view'), nav = document.getElementById('nav'), tabs = document.getElementById('tabs');
+textSize.apply();
 const state = views.state;
 let seq = 0, shown = '';
 const positions = new Map(); // scroll position per page, restored when returning
 
 function drawNav(path) {
   const me = state.me;
-  if (!me?.profile) return nav.replaceChildren();
-  const link = (href, text) => h('a', { href, class: path === href.slice(1) ? 'on' : '' }, text);
+  if (!me?.profile) { tabs.replaceChildren(); return nav.replaceChildren(); }
+  const link = (href, text, tab) => h('a', { href, class: `${path === href.slice(1) ? 'on' : ''}${tab ? ' in-tabs' : ''}` }, text);
+  // On phones the five main places sit in a bar at the bottom, within reach of the thumb.
+  tabs.replaceChildren(...[['#/', '⌂', 'Home'], ['#/free', '▶', 'Free'], ['#/search', '⌕', 'Search'], ['#/library', '♥', 'My List'], ['#/downloads', '⬇', 'Downloads']]
+    .map(([href, icon, text]) => h('a', { href, class: path === href.slice(1) ? 'on' : '' }, h('i', { 'aria-hidden': 'true' }, icon), text)));
   nav.replaceChildren(h('a', { class: 'brand', href: '#/' }, me.site),
-    h('nav', {}, link('#/', 'Home'), link('#/free', 'Free'), link('#/movies', 'Movies'), link('#/series', 'Series'), link('#/anime', 'Anime'), link('#/search', '🔍 Search'), link('#/library', 'My List'), link('#/downloads', 'Downloads'),
+    h('nav', {}, link('#/', 'Home', true), link('#/free', 'Free', true), link('#/movies', 'Movies'), link('#/series', 'Series'), link('#/anime', 'Anime'), link('#/search', '🔍 Search', true), link('#/library', 'My List', true), link('#/downloads', 'Downloads', true),
       me.user.role === 'admin' && !me.profile.kids && link('#/admin', 'Admin')),
     h('a', { href: '#/profiles', 'aria-label': 'Profiles' }, views.avatar(me.profile)));
 }

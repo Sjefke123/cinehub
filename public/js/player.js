@@ -96,6 +96,9 @@ export async function openPlayer(title, source, { offline, onClose } = {}) {
     if (at > 0 && at < video.duration) video.currentTime = at;
     delete video.dataset.at;
   });
+  const busy = on => () => root.classList.toggle('buffering', on);
+  for (const e of ['loadstart', 'waiting', 'seeking']) video.addEventListener(e, busy(true));
+  for (const e of ['playing', 'canplay', 'seeked', 'error']) video.addEventListener(e, busy(false));
   video.addEventListener('timeupdate', () => {
     time.textContent = `${clock(video.currentTime)} / ${clock(video.duration)}`;
     if (video.duration) seek.value = video.currentTime / video.duration * 1000;

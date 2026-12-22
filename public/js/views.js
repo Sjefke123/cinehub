@@ -1,4 +1,4 @@
-import { h, api, cachedApi, takeTitle, toast, guard, card, row, strip, poster, field, formData, dialog, external, bytes } from './ui.js';
+import { h, api, textSize, cachedApi, takeTitle, toast, guard, card, row, strip, poster, field, formData, dialog, external, bytes } from './ui.js';
 import { openPlayer } from './player.js';
 import * as downloads from './downloads.js';
 
@@ -66,6 +66,7 @@ export async function searchPage(_, { params }) {
   const input = (name, placeholder, extra = {}) => h('input', { name, placeholder, 'aria-label': placeholder, value: params.get(name) || '', ...extra });
   const form = h('form', { class: 'filters', onsubmit: e => { e.preventDefault(); run(true); }, onchange: () => run(true) },
     input('q', 'Title, actor or director…', { class: 'q', type: 'search', oninput: () => { clearTimeout(form.t); form.t = setTimeout(() => run(true), 350); } }),
+    h('details', { class: 'more-filters', open: innerWidth > 640 }, h('summary', {}, 'Filters'), h('div', {},
     h('input', { type: 'hidden', name: 'service', value: params.get('service') || '' }),
     select('type', [['', 'Movies and series'], ['movie', 'Movies'], ['tv', 'Series']]), select('anime', [['', 'Everything'], ['1', 'Anime only']]),
     select('genre', opt('Any genre', filters.genres.map(g => [g, g]))), input('actor', 'Actor'), input('director', 'Director'),
@@ -74,7 +75,7 @@ export async function searchPage(_, { params }) {
     select('provider', opt('Any service', filters.providers.map(p => [p.id, p.name]))),
     select('available', [['', 'Any availability'], ['1', 'Available now']]), select('free', [['', 'Free and paid'], ['1', 'Free only']]),
     select('playable', [['', 'Anywhere'], ['1', 'Plays in this app']]),
-    select('sort', [['', 'Relevance'], ['popularity', 'Popularity'], ['rating', 'Rating'], ['newest', 'Newest'], ['oldest', 'Oldest'], ['name', 'A–Z']]));
+    select('sort', [['', 'Relevance'], ['popularity', 'Popularity'], ['rating', 'Rating'], ['newest', 'Newest'], ['oldest', 'Oldest'], ['name', 'A–Z']]))));
   let seq = 0, offset = 0;
   async function run(reset) {
     const n = ++seq;
@@ -85,7 +86,7 @@ export async function searchPage(_, { params }) {
     if (n !== seq) return;
     if (reset) results.replaceChildren(h('div', { class: 'grid' }));
     results.querySelector('.more')?.remove();
-    results.firstChild.append(...data.results.map(card));
+    results.firstChild.append(...data.results.map(t => card(t)));
     if (data.warning) toast(data.warning);
     if (reset && !data.results.length) results.append(h('p', { class: 'pad muted' }, 'Nothing found. Change your search or filters.'));
     if (data.results.length === 40) {
@@ -121,6 +122,8 @@ function photoViewer(t, index) {
     h('div', { class: 'actions' }, h('button', { onclick: () => show(index - 1) }, '‹ Previous'), h('button', { onclick: () => show(index + 1) }, 'Next ›'), h('button', { onclick: () => d.close() }, 'Close')));
   show(index); document.body.append(d); d.showModal();
 }
+
+const licence = text => { const [, name, url] = text.match(/^(.*?)(?: · )?(https?:\/\/\S+)$/) || [, text]; return url ? h('a', { href: url, target: '_blank', rel: 'noopener', style: 'text-decoration:underline' }, name || 'Creative Commons', ' ↗') : text; };
 
 export async function titlePage(id, { go, params, refresh }) {
   const t = await takeTitle(id);
@@ -169,12 +172,12 @@ export async function titlePage(id, { go, params, refresh }) {
       t.directors && h('p', {}, h('span', { class: 'muted' }, t.type === 'tv' ? 'Created by: ' : 'Directed by: '), t.directors),
 
       t.photos.length > 0 && h('div', {}, h('h2', {}, 'Photos'), h('div', { class: 'photos' }, t.photos.map((p, i) =>
-        h('button', { 'aria-label': `Photo ${i + 1} of ${t.name}, enlarge`, onclick: () => photoViewer(t, i) }, h('img', { src: p.thumb, alt: '', loading: 'lazy' }))))),
+        h('button', { 'aria-label': `Photo ${i + 1} of ${t.name}, enlarge`, onclick: () => photoViewer(t, i) }, h('img', { src: p.thumb, alt: '', loading: 'lazy', onerror: e => { const other = p.thumb.replace('//upload.', '//thumb.'); if (e.target.src !== other) e.target.src = other; else e.target.parentNode.hidden = true; } }))))),
 
       h('h2', {}, `Where to watch (${t.region})`),
       h('div', { class: 'panel' },
         t.sources.filter(s => !s.episode).map(s => h('div', { class: 'line' }, h('div', {}, h('b', {}, `In this app · ${s.label || s.kind} ${s.quality || ''}`),
-          h('div', { class: 'muted' }, `Licence: ${s.license}`), h('div', { class: 'muted' }, `Audio: ${s.audio || 'not stated'} · Subtitles: ${s.subtitles.map(x => x.label).join(', ') || 'none'}`)),
+          h('div', { class: 'muted' }, 'Licence: ', licence(s.license)), h('div', { class: 'muted' }, `Audio: ${s.audio || 'not stated'} · Subtitles: ${s.subtitles.map(x => x.label).join(', ') || 'none'}`)),
           h('div', { class: 'actions' }, h('button', { class: 'primary small', onclick: () => play(s) }, '▶ Play'), downloadButton(s)))),
         t.providers.map(p => h('div', { class: 'line' }, h('div', { style: 'display:flex;gap:10px;align-items:center' }, p.logo && h('img', { class: 'avatar', src: p.logo, alt: '' }),
           h('b', {}, p.name), h('span', { class: `badge${['free', 'ads'].includes(p.kind) ? ' free' : ''}` }, KIND[p.kind])),
@@ -308,6 +311,8 @@ export function profilesPage(_, { reload }) {
       me.profiles.map(p => h('div', {}, h('button', { style: 'background:none;flex-direction:column', onclick: () => select(p) }, avatar(p, true), p.name, p.kids && h('span', { class: 'badge' }, 'Kids')),
         !locked && h('div', {}, h('button', { class: 'small', onclick: () => editProfile(p, reload) }, 'Edit'),
           me.profiles.length > 1 && h('button', { class: 'small danger', onclick: guard(async () => { if (confirm(`Delete profile ${p.name}?`)) { await api(`/profiles/${p.id}`, { method: 'DELETE' }); await reload(); } }) }, '✕'))))),
+    h('label', { style: 'max-width:260px;margin:0 auto 20px' }, 'Text and picture size', h('select', { onchange: e => { textSize.value = e.target.value; } },
+      [['1', 'Normal'], ['1.15', 'Large'], ['1.3', 'Extra large']].map(([v, t]) => h('option', { value: v, selected: v === textSize.value }, t)))),
     !locked && me.profiles.length < 5 && h('button', { onclick: () => editProfile(null, reload) }, '+ Add profile'),
     h('div', { class: 'actions', style: 'justify-content:center' },
       h('button', { onclick: guard(async () => { await api('/logout', { method: 'POST' }); localStorage.removeItem('owner'); location.hash = '#/login'; await reload(); }) }, 'Sign out'),

@@ -19,7 +19,7 @@ export function index(id) {
 
 export function card(t) {
   return { id: t.id, type: t.type, name: t.name, poster: t.poster, backdrop: t.backdrop, year: t.year, rating: t.rating,
-    overview: t.overview, age: t.age, certification: t.certification, anime: !!t.anime, genres: JSON.parse(t.genres || '[]') };
+    overview: t.overview, age: t.age, certification: t.certification, anime: !!t.anime, playable: !!t.playable, genres: JSON.parse(t.genres || '[]') };
 }
 
 // Every read of the catalogue goes through this, so a kids profile can never see unrated or too-old titles.
@@ -75,7 +75,7 @@ export function search(q, profile, limit = 40, offset = 0) {
   if (q.service) add(offered('AND p.name=?'), region, String(q.service));
   if (+q.provider) add(offered('AND a.provider_id=?'), region, +q.provider);
 
-  return all(`SELECT t.* FROM ${from} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`,
+  return all(`SELECT t.*, ${PLAYABLE} playable FROM ${from} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`,
     ...params, ...orderParams, Math.min(+limit || 40, 100), Math.max(+offset || 0, 0)).map(card);
 }
 
