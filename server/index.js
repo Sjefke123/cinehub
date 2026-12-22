@@ -2,6 +2,10 @@ import { server } from './app.js';
 import { setting, get, run, now, log } from './db.js';
 import { sync, configured } from './tmdb.js';
 import { openSync } from './open.js';
+import { importChannels } from './channels.js';
+import { importCalendar } from './extra.js';
+import { enabled } from './adapters.js';
+import { clearPages } from './catalog.js';
 import { checkAll } from './media.js';
 import { backup } from './admin.js';
 
@@ -19,6 +23,8 @@ async function maintenance() {
     };
     await due('backup', 24, backup);
     await due('links', 12, checkAll);
+    await due('channels', 24, async () => { if (enabled('channels') && await importChannels()) clearPages(); });
+    await due('calendar', 24, () => importCalendar());
     await due('open', 7 * 24, openSync);
     if (configured()) await due('sync', +setting('sync_hours') || 24, sync);
     run('DELETE FROM logs WHERE at<?', now() - 30 * 864e5);

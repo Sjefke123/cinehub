@@ -19,6 +19,7 @@ export async function api(path, { method = 'GET', body } = {}) {
     res = await fetch(`/api${path}`, { method, headers: { 'x-requested-with': 'app', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
   } catch { throw Object.assign(new Error('No connection to the server'), { offline: true }); }
   const data = await res.json().catch(() => null);
+  if (res.status === 423) window.dispatchEvent(new Event('timeup')); // screen time is used up
   if (!res.ok) throw Object.assign(new Error(data?.error || `Error ${res.status}`), { status: res.status });
   if (method !== 'GET') ahead = null; // fetched before this change, so out of date
   return data;
@@ -51,6 +52,13 @@ export const textSize = {
   apply() { document.documentElement.style.zoom = this.value; }
 };
 
+// Pure black by default (saves power on OLED screens), light on request.
+export const theme = {
+  get value() { return localStorage.getItem('theme') || 'dark'; },
+  set value(v) { localStorage.setItem('theme', v); this.apply(); },
+  apply() { document.documentElement.classList.toggle('light', this.value === 'light'); }
+};
+
 let timer;
 export function toast(message) {
   const t = document.getElementById('toast');
@@ -68,12 +76,14 @@ const tile = t => h('div', { class: 'poster text', style: `--h:${((t.id || 1) * 
 const facts = t => [t.year, t.rating ? `★ ${t.rating.toFixed(1)}` : null, t.episode ? `S${t.season} E${t.episode}` : null].filter(Boolean).join(' · ');
 // A poster that fails to load becomes the same title tile used when no free poster exists.
 export const poster = t => { if (!t.poster) return tile(t); const img = h('img', { class: 'poster', src: t.poster, alt: t.name, loading: 'lazy', decoding: 'async', onerror: () => { const other = img.src.replace('//upload.wikimedia.org/', '//thumb.wikimedia.org/'); if (other !== img.src) img.src = other; else img.replaceWith(tile(t)); } }); return img; };
+// The label says what really happens after a tap: a whole video, clips, only a trailer, or another website.
+const tag = t => t.playable ? h('i', { class: 'free-tag' }, t.clips ? '▶ CLIPS' : '▶ PLAY') : t.trailer ? h('i', { class: 'free-tag trailer' }, '▶ TRAILER') : h('i', { class: 'free-tag else' }, t.soon ? 'COMING SOON' : 'OTHER SITE ↗');
 export const card = (t, rank) => h('a', { class: `card${typeof rank === 'number' ? ' ranked' : ''}`, href: `#/title/${t.id}`,
   onpointerenter: e => { clearTimeout(resting); if (e.pointerType === 'mouse') resting = setTimeout(() => prefetch(t.id), 150); }, onpointerleave: () => clearTimeout(resting) },
   typeof rank === 'number' && h('b', { class: 'rank', 'aria-label': `Number ${rank + 1}` }, rank + 1),
-  h('div', { class: 'art' }, poster(t), h('i', { class: `free-tag${t.playable ? '' : ' else'}` }, t.playable ? '▶ PLAY' : 'OTHER SITE ↗'), h('div', { class: 'over' }, h('strong', {}, t.name), h('small', {}, facts(t)), h('small', {}, (t.genres || []).slice(0, 2).join(' · ')))),
+  h('div', { class: 'art' }, poster(t), tag(t), h('div', { class: 'over' }, h('strong', {}, t.name), h('small', {}, facts(t)), h('small', {}, (t.genres || []).slice(0, 2).join(' · ')))),
   t.percent !== undefined && h('div', { class: 'bar' }, h('i', { style: `width:${t.percent}%` })),
-  h('span', {}, t.name), h('small', {}, facts(t)));
+  h('span', {}, t.name), h('small', {}, t.note || facts(t)));
 export function strip(items) {
   const track = h('div', { class: 'strip' }, items);
   const move = d => () => track.scrollBy({ left: d * track.clientWidth * 0.85, behavior: 'smooth' });

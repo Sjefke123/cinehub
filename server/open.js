@@ -1,7 +1,7 @@
 // Keyless catalogue: Wikidata (films, streaming-service ids), TVmaze (series, anime) and open films on YouTube / Internet Archive.
 import { createHash } from 'node:crypto';
 import { importFree } from './free.js';
-import { importArchive } from './archive.js';
+import { importTrailers, importStudioTrailers } from './channels.js';
 import { db, get, all, run, now, setting, log } from './db.js';
 import { upsertTitle, index } from './catalog.js';
 import { configured, certificationAge } from './tmdb.js';
@@ -25,7 +25,7 @@ export function transaction(fn) {
   try { fn(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
-async function request(url, init, tries = 5) {
+export async function request(url, init, tries = 5) {
   for (let i = 0; ; i++) {
     try {
       const r = await fetch(url, { ...init, signal: AbortSignal.timeout(75000) });
@@ -65,7 +65,7 @@ export async function mazeDetail(extId) {
   const cast = (e.cast || []).slice(0, 20).map(c => ({ name: c.person.name, character: c.character?.name, photo: https(c.person.image?.medium) }));
   const creators = [...new Set((e.crew || []).filter(c => c.type === 'Creator').map(c => c.person.name))];
   run('UPDATE titles SET cast_names=?, directors=?, backdrop=?, detail=?, detail_at=? WHERE id=?', cast.map(c => c.name).join(', '), creators.join(', '), pictures[0] ? picture(pictures[0]) : null,
-    JSON.stringify({ cast, episodes, photos: pictures.slice(0, 16).map(i => ({ thumb: https(i.resolutions.medium?.url) || picture(i), full: picture(i) })), runtime: s.averageRuntime,
+    JSON.stringify({ trailer: JSON.parse(get('SELECT detail FROM titles WHERE id=?', id)?.detail || '{}').trailer, cast, episodes, photos: pictures.slice(0, 16).map(i => ({ thumb: https(i.resolutions.medium?.url) || picture(i), full: picture(i) })), runtime: s.averageRuntime,
       status: { Ended: 'Ended', Running: 'Returning Series' }[s.status] || null, networks: [(s.network || s.webChannel)?.name].filter(Boolean), spoken: s.language ? [s.language] : [],
       seasons: [...new Set(episodes.map(x => x.season))].map(n => ({ number: n, name: `Season ${n}` })), credit: { name: 'TVmaze (CC BY-SA)', url: s.url } }), now(), id);
   index(id);
@@ -189,7 +189,6 @@ export async function openSync() {
   try {
     await importOpenFilms();
     await importFree().catch(e => { openState.errors++; log('error', 'free', e.message); });
-    await importArchive().catch(e => { openState.errors++; log('error', 'archive', e.message); });
     if (!configured()) {
       await importSeries().catch(e => { openState.errors++; log('error', 'open', e.message); });
       openState.step = 'Loading photos for popular series';
@@ -199,12 +198,21 @@ export async function openSync() {
       }
     }
     await importWikidata();
+    openState.step = 'Finding trailers';
+    await importStudioTrailers().catch(e => { openState.errors++; log('error', 'channels', e.message); });
+    await importTrailers().catch(e => { openState.errors++; log('error', 'channels', e.message); });
     log('info', 'open', `Free catalogue updated: ${openState.titles} titles, ${openState.errors} errors`);
   } catch (e) { openState.errors++; log('error', 'open', e.message); } finally { openState.running = false; openState.step = ''; openState.finished = now(); }
 }
 
+/* ---------- streaming services ---------- */
+// name, website, name in the catalogue
+export const STREAMING = [['Netflix', 'https://www.netflix.com/nl/', 'Netflix'], ['Disney+', 'https://www.disneyplus.com/nl-nl', 'Disney Plus'], ['Prime Video', 'https://www.primevideo.com/', 'Amazon Prime Video'], ['HBO Max', 'https://www.hbomax.com/nl/nl', 'HBO Max'],
+  ['Videoland', 'https://www.videoland.com/', 'Videoland'], ['SkyShowtime', 'https://www.skyshowtime.com/nl', 'SkyShowtime'], ['Apple TV', 'https://tv.apple.com/nl', 'Apple TV'], ['Viaplay', 'https://viaplay.com/nl-nl/', 'Viaplay'], ['Crunchyroll', 'https://www.crunchyroll.com/', 'Crunchyroll'],
+  ['MUBI', 'https://mubi.com/nl/nl', 'MUBI'], ['Pathé Thuis', 'https://www.pathe-thuis.nl/', 'Pathé Thuis'], ['Picl', 'https://picl.nl/', 'Picl'], ['NLZIET', 'https://www.nlziet.nl/', 'NLZIET'], ['JustWatch', 'https://www.justwatch.com/nl', 'JustWatch'], ['IMDb', 'https://www.imdb.com/', 'IMDb']];
+
 /* ---------- search links ---------- */
 // These open the service's own search page; they do not claim the title is there.
-const SEARCH = [['Internet Archive', 'https://archive.org/search?query='], ['JustWatch', 'https://www.justwatch.com/nl/zoek?q='], ['YouTube', 'https://www.youtube.com/results?search_query='], ['Netflix', 'https://www.netflix.com/search?q='],
-  ['Prime Video', 'https://www.primevideo.com/search?phrase='], ['Plex', 'https://watch.plex.tv/search?q='], ['Rakuten TV', 'https://www.rakuten.tv/nl/search?q=']];
+const SEARCH = [['JustWatch', 'https://www.justwatch.com/nl/zoek?q='], ['YouTube', 'https://www.youtube.com/results?search_query='], ['Netflix', 'https://www.netflix.com/search?q='],
+  ['Prime Video', 'https://www.primevideo.com/search?phrase='], ['Crunchyroll', 'https://www.crunchyroll.com/search?q='], ['IMDb', 'https://www.imdb.com/find/?q='], ['Pathé Thuis', 'https://www.pathe-thuis.nl/zoeken?q='], ['MUBI', 'https://mubi.com/nl/search/films?query='], ['Plex', 'https://watch.plex.tv/search?q='], ['Rakuten TV', 'https://www.rakuten.tv/nl/search?q=']];
 export const searchLinks = t => SEARCH.map(([name, base]) => ({ name, url: base + encodeURIComponent(name === 'YouTube' ? `${t.name} ${t.year || ''} ${t.type === 'movie' ? 'film' : 'serie'}` : t.name) }));

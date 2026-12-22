@@ -106,7 +106,7 @@ test('progress, lists, continue watching, recommendations', async () => {
   const home = ok(await user.get('/api/pages/home'));
   assert.equal(home.rows[0].title, 'Continue Watching');
   assert.ok(!home.rows.some(r => r.title === 'Recommended for You'), 'nothing is recommended that cannot be played here');
-  assert.ok(home.rows.flatMap(r => r.items).every(t => t.playable), 'home only shows what plays in the app');
+  assert.ok(home.rows.filter(r => !/Other Services|Coming Soon/.test(r.title)).flatMap(r => r.items).every(t => t.playable || t.trailer), 'home only shows what plays in the app, or its trailer');
   const other = ok(await user.get('/api/search?q=keuring')).results[0]; assert.equal(other.playable, false);
   const src = ok(await admin.post('/api/admin/sources', { titleId: other.id, kind: 'youtube', url: 'https://youtu.be/aqz-KE-bpKQ', license: 'test' }));
   const again = ok(await user.get('/api/pages/home'));
@@ -224,17 +224,113 @@ test('keyless catalogue: Wikidata, TVmaze and open films', async () => {
   const s = ok(await admin.get(`/api/titles/${show.id}`));
   assert.ok(s.anime); assert.deepEqual(s.seasons.map(x => x.number), [1, 2]);
   assert.equal(ok(await admin.get(`/api/titles/${show.id}/seasons/2`))[0].name, 'Terug');
-  const [news] = await find({ q: 'Universal Newsreels' });
-  const n = ok(await admin.get(`/api/titles/${news.id}`));
-  assert.ok(news.playable); assert.deepEqual(n.seasons.map(x => x.name), ['1942', '1950'], 'an episode without a licence is left out');
-  assert.equal(ok(await admin.get(`/api/titles/${news.id}/seasons/1942`))[0].name, 'Old News');
-  assert.deepEqual(n.sources.map(x => [x.season, x.episode, x.downloadable]), [[1942, 1, true], [1950, 1, true]]);
-  const [habits] = await find({ q: 'Good Habits' });
-  assert.deepEqual(ok(await admin.get(`/api/titles/${habits.id}`)).sources.map(x => x.url.split('/').pop()), ['edu.mp4']);
-  assert.equal((await find({ q: 'Long Film' })).length + (await find({ q: 'Unclear Rights' })).length, 0);
-  for (const p of ['tv', 'anime']) assert.ok(ok(await admin.get(`/api/pages/${p}`)).rows.flatMap(r => r.items).every(t => t.playable), `${p} only shows what plays in the app`);
+  assert.equal(d.trailer, 'trailer0001', 'the trailer of the studio is attached to the film with the same name and year');
   const [sprite] = await find({ q: 'Sprite Fright' });
   assert.equal(ok(await admin.get(`/api/titles/${sprite.id}`)).sources[0].kind, 'youtube');
+});
+
+test('official channels: episodes, honest labels, kids pick, no duplicates', async () => {
+  const { importChannels } = await import('../server/channels.js');
+  assert.ok(await importChannels() > 0);
+  assert.equal(await importChannels(), 0, 'a second run adds nothing twice');
+  const find = async q => ok(await admin.get(`/api/search?${new URLSearchParams(q)}`));
+  const [yugi] = (await find({ q: 'Yu-Gi-Oh' })).results.filter(t => t.playable);
+  const t = ok(await admin.get(`/api/titles/${yugi.id}`));
+  assert.deepEqual(t.sources.map(s => [s.season, s.episode, s.content, s.downloadable]), [[1, 1, 'episode', false], [1, 2, 'episode', false]], 'the trailer is not an episode');
+  assert.equal(t.certification, null, 'no official rating is invented'); assert.equal(t.kids, true);
+  assert.equal((await find({ q: 'gauntlet thrown' })).episodes[0].episode, 2);
+  assert.ok((await find({ anime: '1', audio: 'dub' })).results.some(x => x.id === yugi.id));
+  assert.equal((await find({ q: 'Test Orbit' })).results[0].type, 'movie');
+  assert.equal((await find({ q: 'Forbidden Orbit' })).results.length, 0, 'a video that may not play on other sites is not added');
+  const goku = (await find({ q: 'goku', playable: 'here' })).results[0]; assert.equal(goku.clips, true, 'clips are labelled as clips');
+  const series = ok(await admin.get('/api/anime/hub')); assert.ok(series.some(f => f.name === 'Yu-Gi-Oh!'));
+  assert.ok(ok(await admin.get(`/api/anime/series/${encodeURIComponent('Dragon Ball')}`)).titles.length);
+  assert.ok(ok(await admin.get('/api/pages/kids')).rows.some(r => r.items.some(x => x.id === yugi.id)));
+  ids.yugi = yugi.id;
+});
+
+test('playback picks the best working source and explains when nothing plays', async () => {
+  const media = `${env.mocks.base}/media`, { run, get } = await import('../server/db.js');
+  const film = ok(await admin.post('/api/admin/titles', { name: 'Bronnenfilm', type: 'movie' })).id;
+  const add = (url, quality) => admin.post('/api/admin/sources', { titleId: film, kind: 'mp4', url: `${media}/${url}`, quality, license: 'test' }).then(ok);
+  const low = await add('clip-small.webm', '180p'), high = await add('clip.webm', '360p');
+  assert.equal(ok(await admin.post('/api/play', { titleId: film })).source.id, high.id);
+  assert.equal(ok(await admin.post('/api/play', { titleId: film, sourceId: low.id })).source.id, low.id);
+  run('UPDATE sources SET url=?, checked=1 WHERE id=?', `${media}/weg.webm`, high.id);
+  assert.equal(ok(await admin.post('/api/play', { titleId: film })).source.id, low.id, 'a dead source is skipped');
+  assert.equal(get('SELECT status FROM sources WHERE id=?', high.id).status, 'broken');
+  const none = ok(await admin.post('/api/play', { titleId: film, skip: [low.id] })); assert.equal(none.source, null); assert.ok(none.message);
+});
+
+test('parents: blocking, activity, screen time, automatic kids profile', async () => {
+  const c = client(env.base), { run } = await import('../server/db.js');
+  ok(await c.post('/api/register', { email: 'ouder@test.nl', password: 'geheim123' }));
+  const parent = ok(await c.get('/api/me')).profiles[0]; ok(await c.post(`/api/profiles/${parent.id}/select`));
+  const kid = ok(await c.post('/api/profiles', { name: 'Kind', kids: true, dailyMinutes: 30, autostart: true })).profiles[1];
+  assert.deepEqual([kid.dailyMinutes, kid.autostart], [30, true]);
+  ok(await c.post('/api/logout')); ok(await c.post('/api/login', { email: 'ouder@test.nl', password: 'geheim123' }));
+  assert.equal(ok(await c.get('/api/me')).profile.id, kid.id, 'the kids profile opens by itself');
+  assert.equal((await c.get(`/api/profiles/${kid.id}/activity`)).status, 403);
+  assert.equal((await c.put(`/api/profiles/${kid.id}/block/${ids.yugi}`)).status, 403);
+  assert.ok(ok(await c.get('/api/pages/home')).rows.some(r => r.items.some(x => x.id === ids.yugi)));
+  ok(await c.put('/api/progress', { titleId: ids.yugi, season: 1, episode: 1, position: 40, duration: 100 }));
+  run('UPDATE usage SET seconds=1790, last=last-20000 WHERE profile_id=?', kid.id);
+  assert.equal((await c.put('/api/progress', { titleId: ids.yugi, season: 1, episode: 1, position: 60, duration: 100 })).status, 423);
+  assert.equal((await c.post('/api/play', { titleId: ids.yugi, season: 1, episode: 1 })).status, 423);
+  assert.equal(ok(await c.get('/api/me')).time.over, true);
+  ok(await c.post(`/api/profiles/${parent.id}/select`, { password: 'geheim123' }));
+  const seen = ok(await c.get(`/api/profiles/${kid.id}/activity`)); assert.equal(seen.history[0].id, ids.yugi); assert.equal(seen.time.used, 30);
+  ok(await c.put(`/api/profiles/${kid.id}/block/${ids.yugi}`)); ok(await c.post(`/api/profiles/${kid.id}/select`));
+  assert.equal((await c.get(`/api/titles/${ids.yugi}`)).status, 404); assert.ok(!ok(await c.get('/api/search?q=yu-gi-oh')).results.some(x => x.id === ids.yugi));
+  assert.ok(!ok(await c.get('/api/pages/home')).rows.some(r => r.items.some(x => x.id === ids.yugi)), 'also gone from the home page');
+  assert.equal((await admin.get(`/api/profiles/${kid.id}/activity`)).status, 404, 'not visible to other accounts');
+});
+
+test('reviews, follows, collections, random pick, calendar, report', async () => {
+  assert.equal((await admin.put(`/api/reviews/${ids.yugi}`, { stars: 9 })).status, 400);
+  const r = ok(await admin.put(`/api/reviews/${ids.yugi}`, { stars: 4, text: 'Goed' })); assert.deepEqual([r.count, r.average, r.list[0].text], [1, 4, 'Goed']);
+  assert.equal(ok(await admin.del(`/api/reviews/${ids.yugi}`)).count, 0);
+  ok(await admin.put('/api/follows', { kind: 'genre', name: 'Anime', on: true })); assert.equal(ok(await admin.get('/api/follows')).length, 1);
+  ok(await admin.put(`/api/lists/${encodeURIComponent('c:Weekend')}/${ids.yugi}`)); assert.equal((await admin.put(`/api/lists/zomaar/${ids.yugi}`)).status, 404);
+  assert.equal(ok(await admin.get('/api/library')).collections[0].name, 'Weekend');
+  assert.equal(ok(await admin.get('/api/random')).title.playable, true);
+  const { importCalendar } = await import('../server/extra.js'); assert.ok(await importCalendar(1) > 0);
+  assert.equal(ok(await admin.get('/api/calendar')).episodes[0].episodeName, 'Terug');
+  ok(await admin.post(`/api/titles/${ids.yugi}/report`, { reason: 'test' })); assert.ok(ok(await admin.get('/api/admin/logs')).some(l => l.area === 'report'));
+});
+
+test('watch party: the host leads, guests follow, age limits stay', async () => {
+  const guest = client(env.base); ok(await guest.post('/api/login', { email: 'ouder@test.nl', password: 'geheim123' }));
+  const t = ok(await admin.get(`/api/titles/${ids.yugi}`)), { code } = ok(await admin.post('/api/party', { titleId: t.id, sourceId: t.sources[0].id }));
+  ok(await admin.put(`/api/party/${code}`, { position: 50, playing: true }));
+  assert.equal((await guest.get(`/api/party/${code}`)).status, 404, 'blocked for this kids profile');
+  const me = ok(await guest.get('/api/me')); ok(await guest.post(`/api/profiles/${me.profiles[0].id}/select`, { password: 'geheim123' }));
+  const p = ok(await guest.get(`/api/party/${code}`)); assert.equal(p.host, false); assert.equal(p.playing, true); assert.ok(p.position >= 50 && p.position < 53); assert.equal(p.people, 2);
+  assert.equal((await guest.put(`/api/party/${code}`, { position: 0 })).status, 404);
+});
+
+test('email confirmation', async () => {
+  ok(await admin.put('/api/admin/settings', { public_url: 'http://cinehub.test' })); env.mail.length = 0;
+  const c = client(env.base); ok(await c.post('/api/register', { email: 'nieuw@test.nl', password: 'geheim123' }));
+  for (let i = 0; i < 100 && !env.mail.length; i++) await new Promise(r => setTimeout(r, 20));
+  const token = env.mail[0].match(/#\/verify\/([\w-]+)/)[1]; assert.equal(ok(await c.get('/api/me')).verified, false);
+  ok(await c.post('/api/verify', { token })); assert.equal(ok(await c.get('/api/me')).verified, true); assert.equal((await c.post('/api/verify', { token })).status, 400);
+  ok(await admin.put('/api/admin/settings', { public_url: '' }));
+});
+
+test('admin: providers can be tested, switched off and on; backup can be restored', async () => {
+  const list = ok(await admin.get('/api/admin/adapters')); assert.ok(list.length >= 20);
+  assert.equal(list.find(a => a.id === 'channels').health, 'not checked', 'nothing counts as working before it is tested');
+  assert.equal(ok(await admin.post('/api/admin/adapters/channels/check')).health, 'ok'); assert.equal(ok(await admin.post('/api/admin/adapters/tmdb/check')).health, 'needs a key');
+  ok(await admin.put('/api/admin/adapters/channels', { enabled: false })); assert.equal(ok(await admin.get(`/api/titles/${ids.yugi}`)).sources.length, 0);
+  ok(await admin.put('/api/admin/adapters/channels', { enabled: true })); assert.equal(ok(await admin.get(`/api/titles/${ids.yugi}`)).sources.length, 2);
+  const s = ok(await admin.get('/api/admin/stats')); assert.equal(s.database, 'ok'); assert.ok(s.playableSeries && s.kidsTitles && s.memoryBytes);
+  const { name } = ok(await admin.post('/api/admin/backups')); assert.equal((await admin.post('/api/admin/backups/app-x.db/restore')).status, 404);
+  ok(await admin.post(`/api/admin/backups/${name}/restore`));
+  const { execFileSync } = await import('node:child_process'), { mkdirSync, copyFileSync, renameSync, readdirSync } = await import('node:fs'), dir = `${process.env.DATA_DIR}/herstel`;
+  mkdirSync(`${dir}/backups`, { recursive: true }); copyFileSync(`${process.env.DATA_DIR}/backups/${name}`, `${dir}/app.db`); renameSync(`${process.env.DATA_DIR}/restore.db`, `${dir}/restore.db`);
+  const users = execFileSync(process.execPath, ['--input-type=module', '-e', `const { get } = await import(${JSON.stringify(new URL('../server/db.js', import.meta.url).href)}); console.log(get('SELECT COUNT(*) n FROM users').n)`], { env: { ...process.env, DATA_DIR: dir }, stdio: ['ignore', 'pipe', 'ignore'] });
+  assert.ok(+users > 0); assert.ok(readdirSync(`${dir}/backups`).some(f => f.startsWith('before-restore-')));
 });
 
 test('upload: rights required, converted, upscaled to 1080p, seekable, subtitles', async () => {

@@ -3,7 +3,7 @@
 //  - Wikimedia Commons, which only hosts files that are free in the country of origin and in the US.
 //  - The Internet Archive, only for American films that Wikidata records as public domain.
 import { get, run, now, log } from './db.js';
-import { youtubeCheck } from './external.js';
+import { youtubeCheck, embeddable } from './external.js';
 import { sparql, wikidataBatch, wikidataTitle, transaction, openState } from './open.js';
 
 const COMMONS = () => process.env.COMMONS_API || 'https://commons.wikimedia.org/w/api.php';
@@ -122,20 +122,20 @@ async function onYoutube(videos) {
   await pool([...found].filter(([film]) => !videos.get(film)?.length), 4, async ([film, f]) => {
     for (const v of [...f.values].slice(0, 3)) {
       const video = await youtubeCheck(v);
-      if (!video || FRAGMENT.test(video.title)) continue;
+      if (!video || FRAGMENT.test(video.title) || !await embeddable(v)) continue;
       videos.set(film, [{ youtube: v, label: 'YouTube', license: `Public domain film · https://www.youtube.com/watch?v=${v}` }]);
       break;
     }
   });
 }
-export async function importYoutube() { const videos = new Map(); await onYoutube(videos); return addFilms(videos); }
 
 async function addFilms(videos) {
   const films = [...videos].filter(([, s]) => s.length), sets = [];
   for (let i = 0; i < films.length; i += 150) sets.push(films.slice(i, i + 150));
   let count = 0, done = 0;
   await pool(sets, 3, async set => {
-    const list = await wikidataBatch(set.map(x => x[0]));
+    // Only modern films in high definition: no old or blurry footage.
+    const list = (await wikidataBatch(set.map(x => x[0]))).filter(f => f.links >= 1 && (f.date || []).some(d => +d.v.slice(0, 4) >= 2000) && !(f.date || []).some(d => +d.v.slice(0, 4) < 2000) && videos.get(f.id).some(s => s.youtube || s.height >= 720));
     transaction(() => { for (const f of list) {
       const titleId = wikidataTitle(f);
       if (!titleId) continue;

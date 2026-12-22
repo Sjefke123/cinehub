@@ -42,7 +42,9 @@ export const cookies = req => Object.fromEntries((req.headers.cookie || '').spli
 
 export function startSession(req, res, userId) {
   const t = token();
-  run('INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)', sha(t), userId, now() + MONTH);
+  // A profile that parents set to open by itself (a kids profile) is chosen at once.
+  const auto = get('SELECT id FROM profiles WHERE user_id=? AND autostart=1', userId)?.id || null;
+  run('INSERT INTO sessions(token_hash,user_id,expires,profile_id) VALUES(?,?,?,?)', sha(t), userId, now() + MONTH, auto);
   run('UPDATE users SET last_login=? WHERE id=?', now(), userId);
   run('DELETE FROM sessions WHERE expires<?', now());
   res.setHeader('Set-Cookie', cookie(req, 'sid', t, MONTH / 1000));

@@ -66,6 +66,13 @@ export async function archiveImport(identifier, titleId) {
 
 export const youtubeId = url => String(url).match(/(?:youtu\.be\/|[?&]v=|\/embed\/)([\w-]{11})(?![\w-])/)?.[1] || (/^[\w-]{11}$/.test(url) ? url : null);
 
+// Does YouTube's own player accept this video on another site, here? Some makers switch that off, set an age limit or block countries.
+export async function embeddable(id) {
+  const res = await fetch(`${process.env.YOUTUBE_BASE || 'https://www.youtube-nocookie.com'}/embed/${id}`, { headers: { referer: 'https://cinehub.example/' }, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) { await res.body?.cancel(); throw new Error(`YouTube returned status ${res.status}`); }
+  return !/previewPlayabilityStatus\\?":\{\\?"status\\?":\\?"(UNPLAYABLE|ERROR|LIVE_STREAM_OFFLINE|CONTENT_CHECK_REQUIRED)/.test(await res.text());
+}
+
 export async function youtubeCheck(id) {
   const url = `${YOUTUBE()}/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`;
   const res = await fetch(url, { signal: AbortSignal.timeout(15000) });

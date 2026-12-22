@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { get, all, run, now, log } from './db.js';
 import { existsSync } from 'node:fs';
 import { isUpload, pathOf } from './uploads.js';
-import { youtubeCheck } from './external.js';
+import { youtubeCheck, embeddable } from './external.js';
 import { fail } from './auth.js';
 
 const privateIp = ip => /^(0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(ip)
@@ -37,7 +37,7 @@ export async function checkSource(s) {
   let status = 'broken', reason = '';
   try {
     if (isUpload(s.url)) { if (s.status === 'processing') return s.status; status = existsSync(pathOf(s.url)) ? 'ok' : 'broken'; }
-    else if (s.kind === 'youtube') status = (await youtubeCheck(s.url)) ? 'ok' : 'broken';
+    else if (s.kind === 'youtube') status = (await youtubeCheck(s.url)) && (await embeddable(s.url)) ? 'ok' : 'broken';
     else {
       const res = await safeFetch(s.url, { headers: { range: 'bytes=0-1023' }, signal: AbortSignal.timeout(20000) });
       if (res.ok) {
@@ -49,7 +49,7 @@ export async function checkSource(s) {
       else reason = `status ${res.status}`;
       await res.body?.cancel();
     }
-  } catch (e) { reason = e.message; }
+  } catch (e) { reason = e.message; if (s.kind === 'youtube') status = s.status; } // YouTube being busy says nothing about the video
   run('UPDATE sources SET status=?, checked=? WHERE id=?', status, now(), s.id);
   if (status === 'broken') log('warn', 'links', `Source ${s.id} does not work: ${reason || 'not playable'} (${s.url})`);
   return status;

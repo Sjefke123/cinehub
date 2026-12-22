@@ -1,11 +1,12 @@
 import * as downloads from './downloads.js';
-import { h, api, toast, cachedApi, forgetPages, textSize } from './ui.js';
+import { h, api, toast, cachedApi, forgetPages, textSize, theme } from './ui.js';
 import * as views from './views.js';
+import * as more from './more.js';
 import { adminPage } from './admin.js';
 import { closePlayer } from './player.js';
 
 const view = document.getElementById('view'), nav = document.getElementById('nav'), tabs = document.getElementById('tabs');
-textSize.apply();
+textSize.apply(); theme.apply();
 const state = views.state;
 let seq = 0, shown = '';
 const positions = new Map(); // scroll position per page, restored when returning
@@ -13,13 +14,14 @@ const positions = new Map(); // scroll position per page, restored when returnin
 function drawNav(path) {
   const me = state.me;
   if (!me?.profile) { tabs.replaceChildren(); return nav.replaceChildren(); }
+  const kids = me.profile.kids;
   const link = (href, text, tab) => h('a', { href, class: `${path === href.slice(1) ? 'on' : ''}${tab ? ' in-tabs' : ''}` }, text);
   // On phones the five main places sit in a bar at the bottom, within reach of the thumb.
-  tabs.replaceChildren(...[['#/', '⌂', 'Home'], ['#/movies', '▶', 'Movies'], ['#/search', '⌕', 'Search'], ['#/library', '♥', 'My List'], ['#/downloads', '⬇', 'Downloads']]
+  tabs.replaceChildren(...[['#/', '⌂', 'Home'], kids ? ['#/anime', '★', 'Anime'] : ['#/movies', '▶', 'Movies'], ['#/search', '⌕', 'Search'], ['#/library', '♥', 'My List'], ['#/downloads', '⬇', 'Downloads']]
     .map(([href, icon, text]) => h('a', { href, class: path === href.slice(1) ? 'on' : '' }, h('i', { 'aria-hidden': 'true' }, icon), text)));
   nav.replaceChildren(h('a', { class: 'brand', href: '#/' }, me.site),
-    h('nav', {}, link('#/', 'Home', true), link('#/movies', 'Movies', true), link('#/series', 'Series'), link('#/anime', 'Anime'), link('#/more', 'Netflix & more'), link('#/search', '🔍 Search', true), link('#/library', 'My List', true), link('#/downloads', 'Downloads', true),
-      me.user.role === 'admin' && !me.profile.kids && link('#/admin', 'Admin')),
+    h('nav', {}, link('#/', 'Home', true), link('#/movies', 'Movies', true), link('#/series', 'Series'), link('#/anime', 'Anime'), !kids && link('#/kids', 'Kids'), !kids && link('#/more', 'Netflix & more'), link('#/calendar', 'Calendar'), link('#/search', '🔍 Search', true), link('#/library', 'My List', true), link('#/downloads', 'Downloads', true),
+      me.user.role === 'admin' && !kids && link('#/admin', 'Admin')),
     h('a', { href: '#/profiles', 'aria-label': 'Profiles' }, views.avatar(me.profile)));
 }
 
@@ -37,13 +39,21 @@ async function render() {
   let content;
   try {
     const me = state.me;
+    document.body.classList.toggle('kids', !!me.profile?.kids || a === 'kids');
     if (me.offline) content = await views.downloadsPage(null, ctx);
+    else if (a === 'verify') content = await more.verifyPage(b, ctx);
     else if (!me.user) content = views.authPage(['register', 'forgot', 'reset'].includes(a) ? a : 'login', ctx);
     else if (!me.profile || a === 'profiles') content = views.profilesPage(null, ctx);
+    else if (me.time?.over) content = more.timeUpPage();
     else if (!a || a === 'free') content = await views.browse('home', ctx);
     else if (a === 'more') content = await views.browse('more', ctx);
     else if (a === 'movies') content = await views.browse('movie', ctx);
     else if (a === 'series') content = await views.browse('tv', ctx);
+    else if (a === 'kids') content = await views.browse('kids', ctx);
+    else if (a === 'anime' && b) content = await more.franchisePage(decodeURIComponent(b));
+    else if (a === 'calendar') content = await more.calendarPage();
+    else if (a === 'party') content = await more.partyPage(b, ctx);
+    else if (a === 'activity') content = await more.activityPage(b, ctx);
     else if (a === 'anime') content = await views.browse('anime', ctx);
     else if (a === 'search') content = await views.searchPage(null, ctx);
     else if (a === 'title') content = await views.titlePage(b, ctx);
@@ -60,7 +70,7 @@ async function render() {
   shown = location.hash;
   drawNav(path);
   view.replaceChildren(content);
-  if (!qs) window.scrollTo(0, [undefined, '', 'more', 'movies', 'series', 'anime'].includes(a) && positions.get(shown) || 0);
+  if (!qs) window.scrollTo(0, [undefined, '', 'more', 'movies', 'series', 'anime', 'kids'].includes(a) && positions.get(shown) || 0);
 }
 
 async function reload() {
@@ -94,6 +104,7 @@ async function syncPending() {
   localStorage.setItem('pending', JSON.stringify(queue.filter(p => !mine.includes(p))));
 }
 
+window.addEventListener('timeup', () => { closePlayer(); if (state.me?.time) state.me.time.over = true; render(); });
 window.addEventListener('hashchange', () => render());
 window.addEventListener('online', () => reload());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

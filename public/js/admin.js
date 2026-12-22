@@ -49,8 +49,9 @@ function sourceDialog(titleId, done) {
 const tabs = {
   async overview(draw) {
     const [s, status] = await Promise.all([call('/stats'), call('/status')]);
-    const names = { users: 'Users', profiles: 'Profiles', movies: 'Movies', series: 'Series', anime: 'Anime', sources: 'Active sources', brokenSources: 'Broken sources', pendingSources: 'Off / to review', downloads: 'Downloads', hoursWatched: 'Hours watched' };
+    const names = { users: 'Users', profiles: 'Profiles', movies: 'Movies', series: 'Series', anime: 'Anime', sources: 'Active sources', brokenSources: 'Broken sources', pendingSources: 'Off / to review', downloads: 'Downloads', hoursWatched: 'Hours watched', playableMovies: 'Movies that play here', playableSeries: 'Series that play here', episodes: 'Episodes and videos', trailers: 'Trailers', kidsTitles: 'Kids titles', providers: 'Services', activeWeek: 'Profiles active this week', errorsToday: 'Errors today', reports: 'Reports this week' };
     return [h('div', { class: 'stats' }, Object.entries(names).map(([k, v]) => h('div', { class: 'panel' }, h('b', {}, s[k]), v))),
+      h('h3', {}, 'Server and database'), h('p', {}, `Database: ${s.database === 'ok' ? 'healthy' : s.database} (${bytes(s.dbBytes)}) · running for ${Math.floor(s.uptime / 3600)} h ${Math.floor(s.uptime / 60) % 60} min · memory ${bytes(s.memoryBytes)} · Node ${s.node}`),
       h('h3', {}, 'API-status'), table(['Service', 'Status', 'Detail', 'ms'], status.map(x => [x.name, h('span', { class: x.ok ? 'good' : 'bad' }, x.ok ? 'OK' : 'Problem'), x.detail, x.ms ?? '—'])),
       h('h3', {}, 'Catalogue'), h('p', {}, s.open.running ? `Free catalogue: ${s.open.step} · ${s.open.titles} titles` : `Free catalogue updated: ${when(s.open.finished)}`), h('p', {}, s.sync.running ? `Busy: ${s.sync.done}/${s.sync.total} (${s.sync.errors} errors)` : `Last TMDB sync: ${when(s.sync.finished)}`),
       h('div', { class: 'actions' }, btn('Sync now', async () => { await call('/sync', 'POST'); toast('Started'); draw(); }), btn('Refresh', draw), btn('Check all links', async () => { const r = await call('/check-all', 'POST'); toast(`${r.checked} checked, ${r.broken} broken`); draw(); })),
@@ -71,6 +72,7 @@ const tabs = {
     table(['ID', 'Title', 'Type', 'Year', 'Age', 'Sources', 'Actions'], list.map(t => [t.id, h('a', { href: `#/title/${t.id}` }, t.name), t.type, t.year, t.certification, t.sources, h('div', { class: 'actions' },
       btn(t.hidden ? 'Show' : 'Hide', async () => { await call(`/titles/${t.id}`, 'PUT', { hidden: !t.hidden }); draw(q); }),
       btn(t.featured ? 'Unfeature' : 'Feature', async () => { await call(`/titles/${t.id}`, 'PUT', { featured: !t.featured }); draw(q); }),
+      btn(t.kids === null ? 'Kids: no' : `Kids: ${t.kids}+`, () => dialog(`Kids pick: ${t.name}`, [h('p', { class: 'muted' }, 'Your own choice, shown as “Kids pick”. The official age rating is not changed.'), field('Suitable from', { name: 'kids', value: t.kids ?? '', options: [['', 'Not a kids pick'], [0, 'All ages'], [6, '6'], [9, '9'], [12, '12']] })], 'Save', async d => { await call(`/titles/${t.id}`, 'PUT', { kids: d.kids === '' ? null : +d.kids }); draw(q); })),
       btn('+ Source', () => sourceDialog(t.id, () => draw(q))), btn('⬆ Upload', () => uploadDialog(t.id, () => draw(q))),
       btn('+ Service', async () => { const providers = await call('/providers'); if (!providers.length) throw new Error('Add a service first'); dialog(`Availability: ${t.name}`, [field('Service', { name: 'providerId', options: providers.map(p => [p.id, p.name]) }), field('Kind', { name: 'kind', options: KINDS }), field('Official link', { name: 'link', type: 'url', required: true })], 'Save', d => call('/availability', 'POST', { ...d, titleId: t.id })); }),
       t.source === 'tmdb' && btn('Refresh', async () => { await call(`/titles/${t.id}/refresh`, 'POST'); toast('Refreshed'); draw(q); }),
@@ -98,14 +100,20 @@ const tabs = {
       }) }, h('input', { name: 'q', placeholder: 'Title (empty = popular feature films)' }), h('button', {}, 'Search')), results];
   },
   async providers(draw) {
-    const list = await call('/providers');
-    return [h('div', { class: 'actions' }, btn('+ Service', () => dialog('Add service', [field('Name', { name: 'name', required: true }), field('Website (https)', { name: 'website', type: 'url', required: true })], 'Add', async d => { await call('/providers', 'POST', d); draw(); }))),
+    const [list, adapters] = await Promise.all([call('/providers'), call('/adapters')]);
+    const roles = { metadata: 'Information', video: 'Video', link: 'Link only' };
+    return [h('h3', {}, 'Connections'), h('p', { class: 'muted' }, '“Link only” means: this service offers no way to play its films elsewhere, so CineHub opens its own website.'),
+      h('div', { class: 'actions' }, btn('Test all', async () => { toast('Testing…'); await Promise.all(adapters.map(a => call(`/adapters/${encodeURIComponent(a.id)}/check`, 'POST'))); draw(); })),
+      table(['Name', 'Kind', 'Sign-in', 'Limit', 'Region', 'Titles', 'Health', 'Last sync', ''], adapters.map(a => [a.name, roles[a.role], a.auth, a.limit, a.region, a.items ?? '—', h('span', { class: a.health === 'ok' ? 'good' : a.health === 'problem' ? 'bad' : 'muted', title: a.detail || '' }, a.health + (a.checked ? ` · ${when(a.checked)}` : '')), when(a.synced),
+        h('div', { class: 'actions' }, btn(a.enabled ? 'On' : 'Off', async () => { await call(`/adapters/${encodeURIComponent(a.id)}`, 'PUT', { enabled: !a.enabled }); draw(); }), btn('Test', async () => { await call(`/adapters/${encodeURIComponent(a.id)}/check`, 'POST'); draw(); }),
+          a.syncs && btn('Sync', async () => { await call(`/adapters/${encodeURIComponent(a.id)}/sync`, 'POST'); toast('Started'); }))])),
+      h('h3', {}, 'Services shown with titles'), h('div', { class: 'actions' }, btn('+ Service', () => dialog('Add service', [field('Name', { name: 'name', required: true }), field('Website (https)', { name: 'website', type: 'url', required: true })], 'Add', async d => { await call('/providers', 'POST', d); draw(); }))),
       table(['Name', 'Titles', 'Active'], list.map(p => [p.name, p.titles, btn(p.enabled ? 'On' : 'Off', async () => { await call(`/providers/${p.id}`, 'PUT', { enabled: !p.enabled }); draw(); })]))];
   },
   async homepage(draw) {
     const rows = await call('/rows');
     const edit = r => dialog(r ? 'Edit row' : 'New row', [field('Title', { name: 'title', value: r?.title || '', required: true }),
-      field('Page', { name: 'page', options: [['home', 'Home'], ['movie', 'Movies'], ['tv', 'Series'], ['anime', 'Anime'], ['more', 'Other services']], value: r?.page }),
+      field('Page', { name: 'page', options: [['home', 'Home'], ['movie', 'Movies'], ['tv', 'Series'], ['anime', 'Anime'], ['kids', 'Kids'], ['more', 'Other services']], value: r?.page }),
       field('Filter (JSON: type, genre, anime, language, sort, free, playable, yearTo…)', { name: 'query', type: 'textarea', value: r?.query || '{"type":"movie","sort":"popularity"}' }),
       field('Order', { name: 'position', type: 'number', value: r?.position ?? rows.length }), field('Visible', { name: 'enabled', type: 'checkbox', checked: r ? !!r.enabled : true })],
     'Save', async d => { await call(r ? `/rows/${r.id}` : '/rows', r ? 'PUT' : 'POST', d); draw(); });
@@ -134,7 +142,7 @@ const tabs = {
   async backups(draw) {
     const list = await call('/backups');
     return [h('div', { class: 'actions' }, btn('Create backup', async () => { await call('/backups', 'POST'); draw(); })),
-      table(['File', 'Size'], list.map(b => [h('a', { href: `/api/admin/backups/${b.name}` }, b.name), bytes(b.size)])),
+      table(['File', 'Size', ''], list.map(b => [h('a', { href: `/api/admin/backups/${b.name}` }, b.name), bytes(b.size), btn('Restore', async () => { if (confirm('Go back to this backup at the next start of the server? The present data is kept as a file.')) { await call(`/backups/${b.name}/restore`, 'POST'); toast('Ready. Restart the server to restore this backup.'); } })])),
       h('p', { class: 'muted' }, 'Also keep data/secret.key: without it the saved API secrets cannot be read.')];
   }
 };

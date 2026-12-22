@@ -17,24 +17,38 @@ export function route(method, pattern, access, handler, raw = false) {
   routes.push({ method, re, keys, access, handler, raw }); // raw: the handler reads the body itself
 }
 
-const publicProfile = p => p && { id: p.id, name: p.name, avatar: p.avatar, kids: !!p.kids, maxAge: p.max_age, hasPin: !!p.pin };
+export const day = (t = now()) => new Date(t).toISOString().slice(0, 10);
+/* ---------- screen time ---------- */
+export function screenTime(profile) {
+  const used = get('SELECT seconds FROM usage WHERE profile_id=? AND day=?', profile.id, day())?.seconds || 0;
+  return { limit: profile.daily_minutes, used: Math.round(used / 60), over: profile.daily_minutes > 0 && used >= profile.daily_minutes * 60 };
+}
+// Called while something plays. Only the time that really passed since the last sign of life counts.
+export function countTime(profile) {
+  const row = get('SELECT seconds,last FROM usage WHERE profile_id=? AND day=?', profile.id, day()), gap = row ? (now() - row.last) / 1000 : 0;
+  run('INSERT INTO usage(profile_id,day,seconds,last) VALUES(?,?,?,?) ON CONFLICT(profile_id,day) DO UPDATE SET seconds=excluded.seconds,last=excluded.last', profile.id, day(), (row?.seconds || 0) + (gap < 60 ? gap : 0), now());
+  if (screenTime(profile).over) throw fail(423, 'Screen time is over for today');
+}
+const publicProfile = p => p && { id: p.id, name: p.name, avatar: p.avatar, kids: !!p.kids, maxAge: p.max_age, hasPin: !!p.pin, dailyMinutes: p.daily_minutes, autostart: !!p.autostart, blocked: get('SELECT COUNT(*) n FROM blocked WHERE profile_id=?', p.id).n };
 const myProfiles = u => all('SELECT * FROM profiles WHERE user_id=? ORDER BY id', u.id).map(publicProfile);
-const baseUrl = req => setting('public_url').replace(/\/$/, '') || `${auth.secure(req) ? 'https' : 'http'}://${req.headers.host}`;
+export const baseUrl = req => setting('public_url').replace(/\/$/, '') || `${auth.secure(req) ? 'https' : 'http'}://${req.headers.host}`;
 
 /* ---------- accounts ---------- */
 route('GET', '/api/me', 'open', ({ s }) => ({
   user: s?.user || null, profile: publicProfile(s?.profile) || null, profiles: s ? myProfiles(s.user) : [],
   site: setting('site_name'), google: !!(setting('google_client_id') && setting('google_client_secret')),
-  registration: setting('registration') === 'open', catalogReady: !!get('SELECT 1 FROM titles LIMIT 1'),
+  registration: setting('registration') === 'open', time: s?.profile ? screenTime(s.profile) : null, mail: mailConfigured() && !!setting('public_url'), verified: s ? !!get('SELECT verified FROM users WHERE id=?', s.user.id)?.verified : false, catalogReady: !!get('SELECT 1 FROM titles LIMIT 1'),
   // Poster wall behind the sign-in form. Anyone can see it, so darker genres stay out.
-  wall: s ? [] : all(`SELECT poster FROM titles WHERE hidden=0 AND poster IS NOT NULL AND (age<=12 OR (age IS NULL AND source='tvmaze' AND genres NOT LIKE '%Horror%' AND genres NOT LIKE '%Thriller%' AND genres NOT LIKE '%Crime%')) ORDER BY popularity DESC LIMIT 48`).map(t => t.poster)
+  wall: s ? [] : all(`SELECT poster FROM titles WHERE hidden=0 AND poster IS NOT NULL AND (COALESCE(age,kids)<=12 OR (age IS NULL AND source='tvmaze' AND genres NOT LIKE '%Horror%' AND genres NOT LIKE '%Thriller%' AND genres NOT LIKE '%Crime%')) ORDER BY popularity DESC LIMIT 48`).map(t => t.poster)
 }));
 
 route('POST', '/api/register', 'open', async ({ req, res, body, ip }) => {
   if (setting('registration') !== 'open') throw fail(403, 'Registration is closed');
   auth.limit(`reg:${ip}`, 20);
   const email = auth.checkCredentials(body.email, body.password);
-  auth.startSession(req, res, await auth.createUser(email, body.password));
+  const id = await auth.createUser(email, body.password);
+  auth.startSession(req, res, id);
+  sendVerification(req, id, email);
   return { ok: true };
 });
 
@@ -55,6 +69,13 @@ route('POST', '/api/logout', 'user', ({ req, res, s }) => {
   return { ok: true };
 });
 
+export function sendVerification(req, userId, email) {
+  if (!mailConfigured() || !setting('public_url')) return false;
+  const t = auth.token();
+  run('DELETE FROM verifications WHERE user_id=? OR expires<?', userId, now()); run('INSERT INTO verifications VALUES(?,?,?)', auth.sha(t), userId, now() + 2 * 864e5);
+  sendMail(email, 'Confirm your email address', `Confirm your address within two days:\n${baseUrl(req)}/#/verify/${t}\n`).catch(e => log('error', 'mail', e.message));
+  return true;
+}
 export function resetLink(req, userId) {
   const t = auth.token();
   run('DELETE FROM resets WHERE user_id=? OR expires<?', userId, now());
@@ -127,6 +148,7 @@ route('GET', '/api/google/callback', 'open', async ({ req, res, query }) => {
     }
   }
   if (u.blocked) throw fail(403, 'This account is blocked');
+  run('UPDATE users SET verified=1 WHERE id=?', u.id);
   auth.startSession(req, res, u.id);
   res.writeHead(302, { Location: '/' }).end();
 });
@@ -142,18 +164,22 @@ function profileInput(body) {
   let maxAge = [0, 6, 9, 12, 14, 16, 99].includes(+body.maxAge) ? +body.maxAge : 99;
   if (kids && maxAge > 12) maxAge = 12;
   if (body.pin && !/^\d{4}$/.test(body.pin)) throw fail(400, 'The PIN is 4 digits');
-  return { name, avatar, kids, maxAge };
+  const minutes = Math.min(1440, Math.max(0, Math.round(+body.dailyMinutes) || 0));
+  return { name, avatar, kids, maxAge, minutes, autostart: body.autostart && (kids || maxAge < 99) ? 1 : 0 };
 }
-const owned = (s, id) => get('SELECT * FROM profiles WHERE id=? AND user_id=?', +id, s.user.id) || (() => { throw fail(404, 'Profile not found'); })();
-const restricted = p => p && (p.kids || p.max_age < 99);
-const adultsOnly = s => { if (restricted(s.profile)) throw fail(403, 'Not allowed in a kids profile'); };
+// Only one profile can open by itself after signing in.
+const onlyAutostart = (s, id) => run('UPDATE profiles SET autostart=0 WHERE user_id=? AND id!=?', s.user.id, id);
+export const owned = (s, id) => get('SELECT * FROM profiles WHERE id=? AND user_id=?', +id, s.user.id) || (() => { throw fail(404, 'Profile not found'); })();
+export const restricted = p => p && (p.kids || p.max_age < 99);
+export const adultsOnly = s => { if (restricted(s.profile)) throw fail(403, 'Not allowed in a kids profile'); };
 
 route('POST', '/api/profiles', 'user', async ({ s, body }) => {
   adultsOnly(s);
   if (myProfiles(s.user).length >= 5) throw fail(400, 'Up to 5 profiles');
   const p = profileInput(body);
-  run('INSERT INTO profiles(user_id,name,avatar,kids,max_age,pin) VALUES(?,?,?,?,?,?)', s.user.id, p.name, p.avatar, p.kids, p.maxAge,
-    body.pin ? await auth.hashPassword(body.pin) : null);
+  const { id } = get('INSERT INTO profiles(user_id,name,avatar,kids,max_age,pin,daily_minutes,autostart) VALUES(?,?,?,?,?,?,?,?) RETURNING id', s.user.id, p.name, p.avatar, p.kids, p.maxAge,
+    body.pin ? await auth.hashPassword(body.pin) : null, p.minutes, p.autostart);
+  if (p.autostart) onlyAutostart(s, id);
   return { profiles: myProfiles(s.user) };
 });
 
@@ -163,14 +189,15 @@ route('PUT', '/api/profiles/:id', 'user', async ({ s, body, params }) => {
   if (old.pin && old.id !== s.profile?.id && !await auth.verifyPassword(body.currentPin, old.pin)) throw fail(403, 'Wrong PIN');
   const p = profileInput(body);
   const pin = body.removePin ? null : body.pin ? await auth.hashPassword(body.pin) : old.pin;
-  run('UPDATE profiles SET name=?,avatar=?,kids=?,max_age=?,pin=? WHERE id=?', p.name, p.avatar, p.kids, p.maxAge, pin, old.id);
+  run('UPDATE profiles SET name=?,avatar=?,kids=?,max_age=?,pin=?,daily_minutes=?,autostart=? WHERE id=?', p.name, p.avatar, p.kids, p.maxAge, pin, p.minutes, p.autostart, old.id);
+  if (p.autostart) onlyAutostart(s, old.id);
   return { profiles: myProfiles(s.user) };
 });
 
 route('DELETE', '/api/profiles/:id', 'user', ({ s, params }) => {
   adultsOnly(s);
   const p = owned(s, params.id);
-  if (p.pin && p.id !== s.profile?.id) throw fail(403, 'Open eerst dit profiel met de PIN');
+  if (p.pin && p.id !== s.profile?.id) throw fail(403, 'Open this profile with its PIN first');
   if (myProfiles(s.user).length === 1) throw fail(400, 'You need at least one profile');
   run('DELETE FROM profiles WHERE id=?', p.id);
   return { profiles: myProfiles(s.user) };
@@ -198,7 +225,14 @@ route('GET', '/api/search', 'profile', async ({ s, query }) => {
     try { await tmdb.remoteSearch(query.q.slice(0, 100)); } catch (e) { log('warn', 'search', e.message); warning = 'Online search is unavailable right now; showing the local catalogue.'; }
   }
   if (query.q && query.q.length > 1 && !+query.offset && !tmdb.configured()) await open.mazeSearch(query.q.slice(0, 100)).catch(e => log('warn', 'search', e.message));
-  return { results: catalog.search(query, s.profile, query.limit, query.offset), warning };
+  const first = query.q && !+query.offset;
+  // "netflix" on its own means: show what this service has.
+  const service = first && get('SELECT name FROM providers WHERE enabled=1 AND LENGTH(?)>2 AND (name=? COLLATE NOCASE OR name LIKE ?) ORDER BY LENGTH(name) LIMIT 1', query.q.trim(), query.q.trim(), `%${query.q.trim().replace(/[%_]/g, '')}`)?.name;
+  const results = catalog.search(query, s.profile, query.limit, query.offset);
+  return { results, warning, service: service || null,
+    // Titles that cannot be played here are kept apart from the ones that can.
+    other: first && query.playable === 'here' ? catalog.search(service && !results.length ? { service, sort: 'popularity' } : { ...query, playable: 'other' }, s.profile, 40) : [],
+    episodes: first && !['movie'].includes(query.type) ? catalog.episodes(query.q, s.profile) : [] };
 });
 route('GET', '/api/suggest', 'profile', ({ s, query }) => String(query.q || '').length < 2 ? [] :
   catalog.search({ q: query.q }, s.profile, 8).map(t => ({ id: t.id, name: t.name, year: t.year, type: t.type })));
@@ -209,14 +243,14 @@ route('GET', '/api/filters', 'profile', () => (filters?.until > now() ? filters.
   providers: all(`SELECT DISTINCT p.id,p.name FROM providers p JOIN availability a ON a.provider_id=p.id WHERE p.enabled=1 AND a.region=? ORDER BY p.name`, setting('region'))
 } }).data));
 
-function visibleTitle(id, profile) {
+export function visibleTitle(id, profile) {
   const vis = catalog.visibility(profile);
   const t = get(`SELECT t.* FROM titles t WHERE t.id=? AND ${vis.sql}`, +id, ...vis.params);
   if (!t) throw fail(404, 'Title not found');
   return t;
 }
 
-const publicSource = s => ({ id: s.id, season: s.season, episode: s.episode, kind: s.kind, url: isUpload(s.url) ? `/api/stream/${s.id}` : s.url, label: s.label, quality: s.quality,
+export const publicSource = s => ({ id: s.id, content: s.content || (s.season || s.episode ? 'episode' : 'film'), season: s.season, episode: s.episode, kind: s.kind, url: isUpload(s.url) ? `/api/stream/${s.id}` : s.url, label: s.label, quality: s.quality,
   audio: s.audio, license: s.license, downloadable: !!s.downloadable, introStart: s.intro_start, introEnd: s.intro_end, size: s.size,
   subtitles: JSON.parse(s.subtitles || '[]').map((t, i) => ({ lang: t.lang, label: t.label, src: `/api/subtitles/${s.id}/${i}` })) });
 
@@ -267,7 +301,9 @@ route('GET', '/api/anime/match', 'profile', async ({ s, query }) => ({ title: aw
 
 /* ---------- personal state ---------- */
 route('PUT', '/api/lists/:list/:id', 'profile', ({ s, params }) => {
-  if (!['watchlist', 'favorites'].includes(params.list)) throw fail(404, 'Unknown list');
+  // Own collections are lists whose name starts with "c:".
+  if (!['watchlist', 'favorites'].includes(params.list) && !/^c:\S.{0,29}$/u.test(params.list)) throw fail(404, 'Unknown list');
+  if (params.list.startsWith('c:') && !get('SELECT 1 FROM lists WHERE profile_id=? AND list=?', s.profile.id, params.list) && get(`SELECT COUNT(DISTINCT list) n FROM lists WHERE profile_id=? AND list LIKE 'c:%'`, s.profile.id).n >= 50) throw fail(400, 'Up to 50 collections');
   const t = visibleTitle(params.id, s.profile);
   run('INSERT OR IGNORE INTO lists VALUES(?,?,?,?)', s.profile.id, t.id, params.list, now());
   return { ok: true };
@@ -278,8 +314,9 @@ route('DELETE', '/api/lists/:list/:id', 'profile', ({ s, params }) => {
 });
 route('GET', '/api/library', 'profile', ({ s }) => ({
   continue: catalog.continueWatching(s.profile), watchlist: catalog.listOf(s.profile, 'watchlist'), favorites: catalog.listOf(s.profile, 'favorites'),
+  collections: all(`SELECT DISTINCT list FROM lists WHERE profile_id=? AND list LIKE 'c:%' ORDER BY list`, s.profile.id).map(r => ({ name: r.list.slice(2), items: catalog.listOf(s.profile, r.list) })), new: catalog.newEpisodes(s.profile),
   history: all(`SELECT t.*, MAX(p.updated) seen FROM progress p JOIN titles t ON t.id=p.title_id WHERE p.profile_id=? AND t.hidden=0 GROUP BY t.id ORDER BY seen DESC LIMIT 100`, s.profile.id)
-    .filter(t => !restricted(s.profile) || (t.age !== null && t.age <= s.profile.max_age)).map(catalog.card)
+    .filter(t => !restricted(s.profile) || ((t.age ?? t.kids) !== null && (t.age ?? t.kids) <= s.profile.max_age)).map(catalog.card)
 }));
 route('DELETE', '/api/history', 'profile', ({ s }) => { run('DELETE FROM progress WHERE profile_id=?', s.profile.id); return { ok: true }; });
 route('PUT', '/api/progress', 'profile', ({ s, body }) => {
@@ -288,6 +325,7 @@ route('PUT', '/api/progress', 'profile', ({ s, body }) => {
   if (!(duration > 0) || !(position >= 0) || position > duration + 1) throw fail(400, 'Invalid position');
   run(`INSERT INTO progress VALUES(?,?,?,?,?,?,?) ON CONFLICT(profile_id,title_id,season,episode) DO UPDATE SET position=excluded.position,duration=excluded.duration,updated=excluded.updated`,
     s.profile.id, t.id, +body.season | 0, +body.episode | 0, position, duration, now());
+  countTime(s.profile);
   return { ok: true };
 });
 
@@ -317,6 +355,7 @@ route('GET', '/api/download/:source', 'profile', async ({ req, res, s, params })
 route('GET', '/api/stream/:source', 'profile', async ({ req, res, s, params }) => {
   const src = visibleSource(params.source, s.profile);
   if (src.kind !== 'mp4') throw fail(400, 'Not available for this source');
+  if (screenTime(s.profile).over) throw fail(423, 'Screen time is over for today');
   if (isUpload(src.url)) return void sendFile(req, res, src.url);
   await proxy(req, res, src.url);
 });

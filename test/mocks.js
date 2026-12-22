@@ -60,28 +60,28 @@ export async function startMocks() {
     if (service === 'img') return res.writeHead(200, { 'content-type': 'image/png' }).end(PNG);
     if (service === 'tmdb') return u.searchParams.get('api_key') === 'testsleutel' ? json(tmdb(path, u.searchParams)) : json({}, 401);
     if (service === 'archive') {
-      const q = u.searchParams.get('q') || '', free = 'http://creativecommons.org/licenses/publicdomain/';
-      const video = (name, length, size = 5e6, format = 'h.264') => ({ name, length: String(length), size: String(size), height: '480', format });
-      if (q.includes('universal_newsreels')) return json({ response: { docs: ['news-b', 'news-a', 'news-x'].map(identifier => ({ identifier, title: identifier })) } });
-      if (q.includes('prelinger')) return json({ response: { docs: [{ identifier: 'edu', title: 'Good Habits', downloads: 1000 }, { identifier: 'edu-part', title: 'Long Film (Part II)' }, { identifier: 'edu-x', title: 'Unclear Rights' }] } });
-      if (/collection:(nasa|computerchronicles|netcafe)/.test(q)) return json({ response: { docs: [] } });
-      if (path === '/metadata/news-a') return json({ metadata: { title: 'Old News, 1942/01/07', date: '1942-01-07', licenseurl: free }, files: [video('a.mp4', 300)] });
-      if (path === '/metadata/news-b') return json({ metadata: { title: 'Later News, 1950/02/03', date: '1950-02-03', licenseurl: free }, files: [video('b.mp4', 300)] });
-      if (path === '/metadata/news-x') return json({ metadata: { title: 'No Licence, 1951/02/03', date: '1951-02-03' }, files: [video('x.mp4', 300)] });
-      if (path === '/metadata/edu') return json({ metadata: { title: 'Good Habits', date: '1949', licenseurl: free }, files: [video('edu_edit.mp4', 600, 9e6, 'HiRes MPEG4'), video('edu.mp4', 600), video('clip.mp4', 40)] });
-      if (path === '/metadata/edu-x') return json({ metadata: { title: 'Unclear Rights', date: '1949' }, files: [video('x.mp4', 600)] });
-      if (path === '/advancedsearch.php') return json({ response: { docs: [{ identifier: 'testitem', title: 'Archieffilm', year: 1950, licenseurl: 'http://creativecommons.org/publicdomain/mark/1.0/' },
+            if (path === '/advancedsearch.php') return json({ response: { docs: [{ identifier: 'testitem', title: 'Archieffilm', year: 1950, licenseurl: 'http://creativecommons.org/publicdomain/mark/1.0/' },
         { identifier: 'nolicense', title: 'Onbekende rechten', licenseurl: 'https://example.com' }] } });
       if (path === '/metadata/testitem') return json({ metadata: { title: 'Archieffilm', year: '1950', licenseurl: 'http://creativecommons.org/publicdomain/mark/1.0/' }, files: [{ name: 'film.mp4', height: '480', size: '1000' }, { name: 'film.nl.srt' }] });
       if (path === '/metadata/nolicense') return json({ metadata: { title: 'x' }, files: [{ name: 'a.mp4' }] });
       return json({});
     }
+    if (path === '/feeds/videos.xml') {
+      const entry = (id, title, date = '2024-05-05') => `<entry><yt:videoId>${id}</yt:videoId><published>${date}T00:00:00</published><media:group><media:title>${title}</media:title><media:description>A test video that belongs to an official channel feed.</media:description><media:statistics views="1000"/></media:group></entry>`;
+      const id = u.searchParams.get('playlist_id'); let body = '';
+      if (id === 'UULPZuVXrpKTUn_KEzRQgFgMWg') body = entry('yugi0000001', 'Yu-Gi-Oh! Duel Monsters - Season 1, Episode 1 - The Heart of The Cards') + entry('yugi0000002', 'Yu-Gi-Oh! Duel Monsters - Season 1, Episode 2 - The Gauntlet is Thrown') + entry('yugi0000003', 'Yu-Gi-Oh! Official Trailer');
+      if (id === 'UULP7sDT8jZ76VLV1u__krUutA') body = entry('dust0000001', 'Sci-Fi Short Film: &quot;Test Orbit&quot; | DUST') + entry('dust0000002', 'Old One | Trailer') + entry('dust0000003', 'Sci-Fi Short Film: &quot;Forbidden Orbit&quot; | DUST');
+      if (id === 'UULPz97F7dMxBNOfGYu3rx8aCw') body = entry('trailer0001', 'WIKIFILM - Official Trailer (HD)', '2009-04-01') + entry('trailer0002', 'WIKIFILM TWO - Official Trailer', '2009-04-01');
+      return res.writeHead(200, { 'content-type': 'text/xml' }).end(`<feed>${body}</feed>`);
+    }
+    if (service === 'youtube' && path.startsWith('/embed/')) return res.writeHead(200, { 'content-type': 'text/html' }).end(`{\\"previewPlayabilityStatus\\":{\\"status\\":\\"${path.endsWith('dust0000003') ? 'UNPLAYABLE' : 'OK'}\\"}}`);
     if (service === 'youtube') return u.searchParams.get('url')?.includes('GEBLOKKEERD') ? json({}, 401) : json({ title: 'video', author_url: 'https://www.youtube.com/@BlenderStudio' });
     if (service === 'maze') {
       const s1 = { id: 7, name: 'Mazeserie', type: 'Animation', language: 'Japanese', genres: ['Anime', 'Science-Fiction'], premiered: '2020-01-01', rating: { average: 8 }, weight: 90, webChannel: { name: 'Netflix' }, officialSite: 'https://www.netflix.com/title/1', image: { medium: `http://x/p.jpg` }, summary: '<p>Tekst</p>', url: 'https://www.tvmaze.com/shows/7' };
       if (path === '/shows') return u.searchParams.get('page') === '0' ? json([s1]) : json(null);
       if (path === '/search/shows') return json([{ show: s1 }]);
       if (path === '/shows/7') return json({ ...s1, _embedded: { cast: [{ person: { name: 'Stem Acteur' }, character: { name: 'Rol' } }], episodes: [{ season: 1, number: 1, name: 'Start' }, { season: 2, number: 1, name: 'Terug' }], images: [] } });
+      if (path.startsWith('/schedule')) return json([{ season: 2, number: 1, name: 'Terug', _embedded: { show: s1 } }]);
       return json(null);
     }
     if (service === 'wiki') {
@@ -90,8 +90,8 @@ export async function startMocks() {
       const wd = p => v(`http://www.wikidata.org/prop/direct/${p}`);
       if (q.includes('wdt:P10 ')) return json({ results: { bindings: ['Heel.webm', 'Heel_trailer.webm', 'Kort.webm'].map(n => ({ f, v: v(`http://commons.wikimedia.org/wiki/Special:FilePath/${n}`), len: v('90') })) } });
       if (/wdt:P724 |wdt:P1651 /.test(q)) return json({ results: { bindings: [] } });
-      const bindings = q.includes('?mul') ? [{ f, links: v('120'), en: v('Wikifilm'), den: v('1999 film') }]
-        : q.includes('?code') ? [{ f, p: wd('P4947'), v: v('999') }, { f, p: wd('P1874'), v: v('123') }, { f, p: wd('P136'), v: v('x'), en: v('horror film') }, { f, p: wd('P57'), v: v('x'), en: v('Wiki Regisseur') }, { f, p: wd('P577'), v: v('1999-05-05T00:00:00Z') }, { f, p: wd('P1657'), v: v('x'), en: v('R') }]
+      const bindings = q.includes('?mul') ? [{ f, links: v('120'), en: v('Wikifilm'), den: v('2009 film') }]
+        : q.includes('?code') ? [{ f, p: wd('P4947'), v: v('999') }, { f, p: wd('P1874'), v: v('123') }, { f, p: wd('P136'), v: v('x'), en: v('horror film') }, { f, p: wd('P57'), v: v('x'), en: v('Wiki Regisseur') }, { f, p: wd('P577'), v: v('2009-05-05T00:00:00Z') }, { f, p: wd('P1657'), v: v('x'), en: v('R') }]
         : [{ f }];
       return json({ results: { bindings } });
     }

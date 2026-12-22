@@ -45,19 +45,20 @@ try {
     await page.fill('input[name=email]', 'kijker@test.nl'); await page.fill('input[name=password]', 'geheim123');
     await page.click('button:has-text("Create account")');
     await page.click('button:has-text("kijker")');
-    await page.waitForSelector('text=Popular Now'); await page.click('#nav >> text=Netflix & more'); await page.waitForSelector('text=Trending Movies');
+    await page.waitForSelector('text=Popular Movies'); await page.click('#nav >> text=Netflix & more'); await page.waitForSelector('text=Trending Movies');
     assert.ok(await page.locator('.service[href^="https://"]').count() >= 20);
     await page.screenshot({ path: `${SHOTS}/home.png` });
   });
   await step('zoeken met filters', async () => {
     await page.click('#nav >> text=Search');
     const cards = n => page.waitForFunction(n => document.querySelectorAll('.grid .card').length === n, n);
-    // By default only titles that play here are shown; other services are one tap away.
-    assert.equal(await page.inputValue('select[name=playable]'), '1');
-    await cards(2); assert.equal(await page.locator('.grid .free-tag.else').count(), 0);
+    // What plays here comes first; trailers follow and are labelled as such.
+    assert.equal(await page.inputValue('select[name=playable]'), 'here');
+    await page.waitForSelector('.grid .free-tag'); assert.equal(await page.locator('.grid .free-tag.else').count(), 0);
+    assert.equal(await page.locator('.grid .free-tag').first().textContent(), '▶ PLAY');
+    await page.selectOption('select[name=playable]', '1'); await cards(2); assert.equal(await page.locator('.grid .free-tag.trailer').count(), 0);
     await page.fill('input[name=q]', 'nachtmerrie'); await page.waitForSelector('text=Nothing to play right here');
-    await page.click('button:has-text("Also search Netflix")'); await cards(1);
-    await page.fill('input[name=q]', ''); await page.selectOption('select[name=playable]', '1'); await cards(2);
+    await page.fill('input[name=q]', ''); await cards(2);
     await page.screenshot({ path: `${SHOTS}/zoeken.png` });
   });
   await step('detailpagina', async () => {
@@ -138,12 +139,39 @@ try {
     await page.fill('dialog input[name=name]', 'Junior'); await page.check('dialog input[name=kids]');
     await page.click('dialog button:has-text("Save")');
     await page.click('button:has-text("Junior")');
-    await page.click('#nav >> text=Netflix & more'); await page.waitForSelector('text=Trending Movies');
+    await page.waitForSelector('body.kids'); await page.waitForSelector('.chip:has-text("Cartoons")'); await page.screenshot({ path: `${SHOTS}/kids.png` });
+    assert.equal(await page.locator('#nav >> text=Netflix & more').count(), 0);
+    await page.goto(`${env.base}/#/search?playable=0`); await page.waitForSelector('.grid .card');
     assert.equal(await page.locator('text=Testfilm Nachtmerrie').count(), 0);
     await page.goto(`${env.base}/#/profiles`);
     await page.click('button:has-text("kijker")');
     await page.fill('dialog input[name=password]', 'geheim123'); await page.click('dialog button:has-text("Open")');
     await page.waitForSelector('dialog', { state: 'detached' }); await page.waitForSelector('#nav >> text=Movies');
+  });
+  await step('YouTube-speler: voortgang, volgende, foutmelding', async () => {
+    // Stand-in for YouTube's player that speaks the same message protocol. The real one is tested by hand.
+    await page.route('https://www.youtube-nocookie.com/**', r => r.fulfill({ contentType: 'text/html', body: `<script>
+      const bad = location.pathname.includes('aqz-KE-bpKQ'), say = m => parent.postMessage(JSON.stringify(m), '*'); let on = false;
+      addEventListener('message', e => { const m = JSON.parse(e.data); if (m.event !== 'listening' || on) return; on = true; say({ event: 'initialDelivery', info: {} });
+        if (bad) return setTimeout(() => say({ event: 'onError', info: 150 }), 100);
+        say({ event: 'infoDelivery', info: { playerState: 1, duration: 200, currentTime: 60 } }); setTimeout(() => say({ event: 'infoDelivery', info: { playerState: 2, currentTime: 61 } }), 200); });
+    </script>` }));
+    await add({ titleId: series, kind: 'youtube', url: 'https://youtu.be/goedevideo1', season: 1, episode: 3 }); await add({ titleId: series, kind: 'youtube', url: 'https://youtu.be/aqz-KE-bpKQ', season: 1, episode: 4 });
+    await page.goto(`${env.base}/#/title/${series}?season=1&episode=3&play=1`); await page.waitForSelector('.player.yt[data-state="2"]');
+    await page.click('.player button:has-text("Next")'); await page.waitForSelector('text=The owner does not allow it'); await page.waitForSelector('a:has-text("Open on YouTube")');
+    await page.click('.cannot button:has-text("Close")'); await page.waitForSelector('.player', { state: 'detached' });
+    const saved = await page.evaluate(async id => (await (await fetch(`/api/titles/${id}`)).json()).progress.find(p => p.episode === 3), series); assert.equal(saved.position, 61);
+  });
+  await step('ouders, recensie, verzameling, kijkfeest, kalender, thema', async () => {
+    await page.goto(`${env.base}/#/title/${film}`); await page.click('.stars button >> nth=3'); await page.fill('.reviews textarea', 'Mooi'); await page.click('text=Save review'); await page.waitForSelector('text=★ 4 from 1 viewer');
+    await page.click('button:has-text("+ Collection")'); await page.fill('dialog input[name=name]', 'Weekend'); await page.click('dialog button:has-text("Add")'); await page.waitForSelector('dialog', { state: 'detached' });
+    await page.click('button:has-text("Block for a kids profile")'); await page.click('dialog button:has-text("Block")'); await page.waitForSelector('dialog', { state: 'detached' });
+    await page.goto(`${env.base}/#/library`); await page.waitForSelector('h2:has-text("Weekend")'); await page.click('.chip:has-text("Horror")'); await page.waitForSelector('.chip.on');
+    await page.goto(`${env.base}/#/profiles`); await page.click('a:has-text("Activity")'); await page.waitForSelector('.line:has-text("Testfilm Alfa") >> text=Allow again');
+    await page.goto(`${env.base}/#/title/${film}`); await page.click('button:has-text("Watch party")'); await page.waitForSelector('.code'); await page.click('text=Start for everyone'); await playing(); await page.click('button[aria-label="Close"]');
+    await page.goto(`${env.base}/#/calendar`); await page.waitForSelector('h1:has-text("Calendar")'); await page.goto(`${env.base}/#/kids`); await page.waitForSelector('body.kids .chip');
+    await page.goto(`${env.base}/#/profiles`); await page.selectOption('select:has(option[value=light])', 'light'); await page.waitForSelector('html.light'); await page.goto(`${env.base}/#/`); await page.waitForSelector('text=Popular Movies'); await page.screenshot({ path: `${SHOTS}/licht.png` });
+    await page.evaluate(() => { localStorage.removeItem('theme'); document.documentElement.classList.remove('light'); });
   });
   await step('beheerdashboard: alle tabbladen', async () => {
     await page.goto(`${env.base}/#/profiles`); await page.click('button:has-text("Sign out")');
@@ -151,7 +179,7 @@ try {
     await page.click('button:has-text("Sign in")'); await page.click('button:has-text("admin")');
     await page.click('#nav >> text=Admin');
     await page.waitForSelector('text=API-status'); await page.screenshot({ path: `${SHOTS}/beheer.png`, fullPage: true });
-    for (const [tab, expect] of [['users', 'kijker@test.nl'], ['content', 'Testfilm Alfa'], ['sources', 'Import from Internet Archive'], ['providers', 'Testdienst Gratis'],
+    for (const [tab, expect] of [['users', 'kijker@test.nl'], ['content', 'Testfilm Alfa'], ['sources', 'Import from Internet Archive'], ['providers', 'Wikimedia Commons'],
       ['homepage', 'Trending Movies'], ['settings', 'set'], ['logs', 'Log'], ['backups', 'Create backup']]) {
       await page.goto(`${env.base}/#/admin/${tab}`);
       if (tab === 'settings') await page.waitForSelector('input[name=tmdb_key]'); else await page.waitForSelector(`text=${expect}`);

@@ -6,23 +6,89 @@ let cleanup = null;
 export function closePlayer() { cleanup?.(); cleanup = null; }
 
 const loadHls = () => window.Hls ? Promise.resolve() : new Promise((ok, bad) => document.head.append(h('script', { src: '/vendor/hls.min.js', onload: ok, onerror: bad })));
+const save = (title, source, position, duration) => {
+  const p = { titleId: title.id, season: source.season, episode: source.episode, position, duration, updated: Date.now() };
+  title.progress = [p, ...(title.progress || []).filter(x => !same(x, p))];
+  return p;
+};
+// Watch party: the host reports where the video is, guests follow. Returns the timer, so closing the player ends it.
+function follow(party, p) {
+  const tick = async () => {
+    try {
+      if (party.host) return void await api(`/party/${party.code}`, { method: 'PUT', body: { position: p.time(), playing: p.playing() } });
+      const s = await api(`/party/${party.code}`);
+      if (Math.abs(s.position - p.time()) > 2.5) p.seek(s.position);
+      if (s.playing !== p.playing()) s.playing ? p.play() : p.pause();
+    } catch (e) { if (e.status === 404) { clearInterval(timer); toast('The watch party has ended'); } }
+  };
+  const timer = setInterval(tick, 2000);
+  return timer;
+}
+
+// YouTube's own embedded player. It reports time and errors by message, without loading any YouTube script here.
+function youtube(root, top, title, source, { onClose, party, stop }) {
+  const HOST = 'https://www.youtube-nocookie.com', resume = title.progress?.find(p => same(p, source));
+  const start = !source.trailer && resume && resume.position < resume.duration * 0.95 ? Math.floor(resume.position) : 0;
+  const next = !source.trailer && (title.sources || []).filter(s => s.season > source.season || (s.season === source.season && s.episode > source.episode))[0];
+  const playNext = () => openPlayer(title, next, { onClose });
+  let now = 0, length = 0, state = -1, saved = 0, answered = false, ending = null, sync = null;
+  const kind = { trailer: 'Trailer', clip: 'Clip' }[source.trailer ? 'trailer' : source.content];
+  top.lastChild.textContent = ''; // YouTube shows the title itself
+  if (kind) top.append(h('span', { class: 'badge' }, kind));
+  if (party) top.append(h('span', { class: 'badge' }, `Party ${party.code}`));
+  if (next) top.append(h('button', { onclick: playNext }, 'Next ⏭'));
+  const frame = h('iframe', { src: `${HOST}/embed/${encodeURIComponent(source.url)}?${new URLSearchParams({ autoplay: 1, rel: 0, playsinline: 1, enablejsapi: 1, origin: location.origin, start })}`,
+    allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', referrerPolicy: 'strict-origin-when-cross-origin', allowfullscreen: true, title: title.name });
+  root.classList.add('yt'); root.append(top, frame);
+  const send = m => frame.contentWindow?.postMessage(JSON.stringify({ id: 1, channel: 'widget', ...m }), HOST);
+  const command = (func, ...args) => send({ event: 'command', func, args });
+  const hello = setInterval(() => { if (answered) return clearInterval(hello); send({ event: 'listening' }); }, 500);
+  const store = () => { if (length > 0 && now > 0 && !source.trailer) { saved = now; api('/progress', { method: 'PUT', body: save(title, source, Math.min(now, length), length) }).catch(() => {}); } };
+  const failed = async code => {
+    const skip = [source.id];
+    const other = source.trailer ? null : await api('/play', { method: 'POST', body: { titleId: title.id, season: source.season, episode: source.episode, skip } }).catch(() => null);
+    if (!root.isConnected) return;
+    if (other?.source) return openPlayer(title, other.source, { onClose });
+    root.append(h('div', { class: 'cannot' }, h('h2', {}, 'This video cannot be played here'), h('p', {}, code === 100 ? 'The owner has removed it.' : 'The owner does not allow it in your country or outside YouTube.'),
+      h('div', { class: 'actions' }, h('a', { class: 'btn primary', href: `https://www.youtube.com/watch?v=${encodeURIComponent(source.url)}`, target: '_blank', rel: 'noopener' }, 'Open on YouTube ↗'), next && h('button', { onclick: playNext }, 'Next ⏭'), h('button', { onclick: () => onClose() }, 'Close'))));
+    if (source.id) api(`/report/${source.id}`, { method: 'POST' }).catch(() => {});
+  };
+  const listen = e => {
+    if (e.origin !== HOST || e.source !== frame.contentWindow) return;
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (!answered) { answered = true; for (const name of ['onError', 'onStateChange']) command('addEventListener', name); }
+    if (m.event === 'onError') return failed(+m.info);
+    const i = m.event === 'onStateChange' ? { playerState: m.info } : m.info || {};
+    if (i.duration) length = i.duration;
+    if (typeof i.currentTime === 'number') now = i.currentTime;
+    if (Math.abs(now - saved) > 10) store();
+    if (typeof i.playerState !== 'number' || i.playerState === state) return;
+    state = i.playerState; root.dataset.state = state;
+    if (state === 2) store();
+    if (state === 1) { clearTimeout(ending); ending = null; }
+    if (state === 0) { now = length; store(); if (next && !party) { toast('Next video starts in 5 seconds'); ending = setTimeout(playNext, 5000); } }
+  };
+  addEventListener('message', listen);
+  if (party) sync = follow(party, { time: () => now, playing: () => state === 1 || state === 3, seek: t => command('seekTo', t, true), play: () => command('playVideo'), pause: () => command('pauseVideo') });
+  const keys = e => { if (e.key === 'Escape' && !document.fullscreenElement) onClose(); };
+  document.addEventListener('keydown', keys);
+  return () => { store(); forgetPages(); removeEventListener('message', listen); document.removeEventListener('keydown', keys); clearInterval(hello); clearInterval(sync); clearTimeout(ending); stop(); };
+}
 const same = (a, b) => a.season === b.season && a.episode === b.episode;
 
 // Plays a source of `title`. With `offline` set, the video and subtitles come from the download library.
-export async function openPlayer(title, source, { offline, onClose } = {}) {
+export async function openPlayer(title, source, { offline, onClose, party } = {}) {
   closePlayer();
   const root = h('div', { class: 'player' });
   const label = source.episode ? ` · S${source.season} E${source.episode}` : '';
   const top = h('div', { class: 'top' }, h('button', { onclick: () => onClose(), 'aria-label': 'Close' }, '✕ Close'), h('b', {}, title.name + label));
   document.body.append(root);
   let urls = [], hls = null, enhance = null, timers = [];
-  const stop = () => { timers.forEach(clearTimeout); hls?.destroy(); enhance?.stop(); urls.forEach(u => URL.revokeObjectURL(u)); root.remove(); };
+  const stop = () => { timers.forEach(t => { clearTimeout(t); clearInterval(t); }); hls?.destroy(); enhance?.stop(); urls.forEach(u => URL.revokeObjectURL(u)); root.remove(); };
   cleanup = stop;
 
   if (source.kind === 'youtube') {
-    top.lastChild.remove(); // YouTube shows the title itself
-    top.style.cssText = 'top:auto;bottom:70px;background:none;right:auto';
-    root.append(top, h('iframe', { src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(source.url)}?autoplay=1&rel=0`, allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowfullscreen: true, title: title.name }));
+    cleanup = youtube(root, top, title, source, { onClose, party, stop });
     return;
   }
 
@@ -51,6 +117,7 @@ export async function openPlayer(title, source, { offline, onClose } = {}) {
   const full = () => document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen ? root.requestFullscreen() : video.webkitEnterFullscreen?.();
   const next = (title.sources || []).filter(s => s.season > source.season || (s.season === source.season && s.episode > source.episode))[0];
   const playNext = () => openPlayer(title, next, { offline: false, onClose });
+  if (party) top.append(h('span', { class: 'badge' }, `Party ${party.code}`)), timers.push(follow(party, { time: () => video.currentTime, playing: () => !video.paused, seek: t => { video.currentTime = t; }, play: () => video.play().catch(() => toast('Tap play to join in')), pause: () => video.pause() }));
   const skipIntro = h('button', { class: 'floating primary', hidden: true, onclick: () => { video.currentTime = source.introEnd; } }, 'Skip intro');
 
   const controls = h('div', { class: 'controls' }, seek, playBtn,
@@ -63,10 +130,9 @@ export async function openPlayer(title, source, { offline, onClose } = {}) {
 
   const resume = title.progress?.find(p => same(p, source));
   let lastSaved = 0;
-  const save = () => {
+  const store = () => {
     if (!video.duration || !isFinite(video.duration)) return;
-    const p = { titleId: title.id, season: source.season, episode: source.episode, position: video.currentTime, duration: video.duration, updated: Date.now() };
-    title.progress = [p, ...(title.progress || []).filter(x => !same(x, p))];
+    const p = save(title, source, video.currentTime, video.duration);
     // Keep positions made while offline and send them later.
     api('/progress', { method: 'PUT', body: p }).catch(e => {
       if (!e.offline) return;
@@ -103,13 +169,13 @@ export async function openPlayer(title, source, { offline, onClose } = {}) {
     time.textContent = `${clock(video.currentTime)} / ${clock(video.duration)}`;
     if (video.duration) seek.value = video.currentTime / video.duration * 1000;
     skipIntro.hidden = !(source.introEnd && video.currentTime >= (source.introStart || 0) && video.currentTime < source.introEnd);
-    if (Math.abs(video.currentTime - lastSaved) > 10) { lastSaved = video.currentTime; save(); }
+    if (Math.abs(video.currentTime - lastSaved) > 10) { lastSaved = video.currentTime; store(); }
   });
   video.addEventListener('play', () => { playBtn.textContent = '⏸'; });
-  video.addEventListener('pause', () => { playBtn.textContent = '▶'; save(); });
+  video.addEventListener('pause', () => { playBtn.textContent = '▶'; store(); });
   video.addEventListener('ended', () => {
-    save(); downloads.watched(title, source);
-    if (next && !offline) { toast('Next episode starts in 5 seconds'); timers.push(setTimeout(playNext, 5000)); }
+    store(); downloads.watched(title, source);
+    if (next && !offline && !party) { toast('Next episode starts in 5 seconds'); timers.push(setTimeout(playNext, 5000)); }
   });
   video.addEventListener('click', () => playBtn.click());
   const tried = new Set();
@@ -121,7 +187,7 @@ export async function openPlayer(title, source, { offline, onClose } = {}) {
     if (!offline && !retried && video.src.includes('/api/stream/') && !source.url.startsWith('/')) { retried = true; video.removeAttribute('crossorigin'); upscale.value = '0'; enhance.set(0); video.dataset.at = video.currentTime; video.src = source.url; return; }
     const other = !offline && variants.find(v => v.id !== source.id && !tried.has(v.id) && tried.add(v.id));
     if (other) { video.crossOrigin = downloads.openHost(other.url) ? 'anonymous' : null; video.src = direct(other); return; }
-    toast('This video cannot be played');
+    toast('This video cannot be played right now. Try another place to watch below.');
     if (!offline) api(`/report/${source.id}`, { method: 'POST' }).catch(() => {});
   });
 
@@ -134,7 +200,7 @@ export async function openPlayer(title, source, { offline, onClose } = {}) {
     if (actions[e.key]) { e.preventDefault(); actions[e.key](); wake(); }
   };
   document.addEventListener('keydown', keys);
-  cleanup = () => { save(); forgetPages(); document.removeEventListener('keydown', keys); stop(); };
+  cleanup = () => { store(); forgetPages(); document.removeEventListener('keydown', keys); stop(); };
 
   if (offline) {
     const url = URL.createObjectURL(await downloads.blobFor(offline.key)); urls.push(url); video.src = url;

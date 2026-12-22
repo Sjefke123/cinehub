@@ -1,4 +1,5 @@
-import { statSync, readdirSync, createReadStream, unlinkSync } from 'node:fs';
+import { statSync, readdirSync, createReadStream, unlinkSync, copyFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { db, all, get, run, now, log, setting, setSetting, SETTING_DEFS, DATA_DIR } from './db.js';
 import { fail } from './auth.js';
@@ -10,6 +11,8 @@ import { receive, removeFile } from './uploads.js';
 import { checkSource, checkAll } from './media.js';
 import { index } from './catalog.js';
 import { mailConfigured } from './mail.js';
+import { listAdapters, setEnabled, checkAdapter, syncAdapter, ADAPTERS } from './adapters.js';
+import { clearPages } from './catalog.js';
 
 const A = (m, p, h) => route(m, '/api/admin' + p, 'admin', h);
 const count = sql => get(sql).n;
@@ -21,6 +24,12 @@ A('GET', '/stats', () => ({
   brokenSources: count(`SELECT COUNT(*) n FROM sources WHERE status='broken'`), pendingSources: count('SELECT COUNT(*) n FROM sources WHERE active=0'),
   downloads: count('SELECT COUNT(*) n FROM downloads'), hoursWatched: Math.round((get('SELECT SUM(position) n FROM progress').n || 0) / 3600),
   topWatched: all('SELECT t.name, COUNT(DISTINCT p.profile_id) viewers FROM progress p JOIN titles t ON t.id=p.title_id GROUP BY t.id ORDER BY viewers DESC LIMIT 10'),
+  playableMovies: count(`SELECT COUNT(DISTINCT s.title_id) n FROM sources s JOIN titles t ON t.id=s.title_id WHERE t.type='movie' AND s.active=1 AND s.status!='broken'`),
+  playableSeries: count(`SELECT COUNT(DISTINCT s.title_id) n FROM sources s JOIN titles t ON t.id=s.title_id WHERE t.type='tv' AND s.active=1 AND s.status!='broken'`),
+  episodes: count(`SELECT COUNT(*) n FROM sources WHERE episode>0 AND active=1 AND status!='broken'`), trailers: count(`SELECT COUNT(*) n FROM titles WHERE json_extract(detail,'$.trailer') IS NOT NULL`),
+  kidsTitles: count('SELECT COUNT(*) n FROM titles WHERE COALESCE(age,kids)<=12'), providers: count('SELECT COUNT(*) n FROM providers WHERE enabled=1'), adapters: ADAPTERS.length,
+  activeWeek: get('SELECT COUNT(DISTINCT profile_id) n FROM progress WHERE updated>?', now() - 7 * 864e5).n, errorsToday: get(`SELECT COUNT(*) n FROM logs WHERE level='error' AND at>?`, now() - 864e5).n, reports: get(`SELECT COUNT(*) n FROM logs WHERE area='report' AND at>?`, now() - 7 * 864e5).n,
+  database: get('PRAGMA quick_check').quick_check, uptime: Math.round(process.uptime()), memoryBytes: process.memoryUsage().rss, node: process.version,
   dbBytes: statSync(join(DATA_DIR, 'app.db')).size, sync: tmdb.syncState, open: openState
 }));
 
@@ -46,7 +55,7 @@ A('POST', '/users/:id/reset', ({ req, params }) => {
   return { link: resetLink(req, u.id) };
 });
 
-A('GET', '/titles', ({ query }) => all(`SELECT id,source,type,name,year,hidden,featured,certification,
+A('GET', '/titles', ({ query }) => all(`SELECT id,source,type,name,year,hidden,featured,certification,kids,
   (SELECT COUNT(*) FROM sources WHERE title_id=titles.id) sources FROM titles WHERE name LIKE ? ORDER BY popularity DESC LIMIT 100`, `%${query.q || ''}%`));
 A('POST', '/titles', ({ body }) => {
   if (!String(body.name || '').trim() || !['movie', 'tv'].includes(body.type)) throw fail(400, 'Name and type are required');
@@ -58,6 +67,9 @@ A('POST', '/titles', ({ body }) => {
 });
 A('PUT', '/titles/:id', ({ params, body }) => {
   for (const k of ['hidden', 'featured']) if (body[k] !== undefined) run(`UPDATE titles SET ${k}=? WHERE id=?`, body[k] ? 1 : 0, +params.id);
+  // "kids" is our own pick with a minimum age; the official rating stays untouched.
+  if (body.kids !== undefined) run('UPDATE titles SET kids=? WHERE id=?', [0, 6, 9, 12].includes(body.kids) ? body.kids : null, +params.id);
+  clearPages();
   return { ok: true };
 });
 A('POST', '/titles/:id/refresh', async ({ params }) => {
@@ -128,16 +140,23 @@ A('POST', '/availability', ({ body }) => {
   return { ok: true };
 });
 
+/* ---------- outside sources ---------- */
+A('GET', '/adapters', () => listAdapters());
+A('PUT', '/adapters/:id', ({ params, body }) => { setEnabled(params.id, !!body.enabled); return { ok: true }; });
+A('POST', '/adapters/:id/check', ({ params }) => checkAdapter(params.id));
+A('POST', '/adapters/:id/sync', ({ params }) => { syncAdapter(params.id); return { ok: true }; });
+
 A('GET', '/rows', () => all('SELECT * FROM rows ORDER BY page,position,id'));
+const edited = () => run(`INSERT OR REPLACE INTO cache VALUES('rows:edited','1',?)`, 9e15);
 function rowInput(body) {
   let q;
   try { q = typeof body.query === 'string' ? JSON.parse(body.query) : body.query; } catch { throw fail(400, 'Filter is not valid JSON'); }
-  if (!String(body.title || '').trim() || !['home', 'movie', 'tv', 'anime', 'more'].includes(body.page) || !q || typeof q !== 'object') throw fail(400, 'Title, page and filter are required');
+  if (!String(body.title || '').trim() || !['home', 'movie', 'tv', 'anime', 'kids', 'more'].includes(body.page) || !q || typeof q !== 'object') throw fail(400, 'Title, page and filter are required');
   return [body.title.trim(), body.page, JSON.stringify(q), +body.position || 0, body.enabled === false ? 0 : 1];
 }
-A('POST', '/rows', ({ body }) => { run('INSERT INTO rows(title,page,query,position,enabled) VALUES(?,?,?,?,?)', ...rowInput(body)); return { ok: true }; });
-A('PUT', '/rows/:id', ({ params, body }) => { run('UPDATE rows SET title=?,page=?,query=?,position=?,enabled=? WHERE id=?', ...rowInput(body), +params.id); return { ok: true }; });
-A('DELETE', '/rows/:id', ({ params }) => { run('DELETE FROM rows WHERE id=?', +params.id); return { ok: true }; });
+A('POST', '/rows', ({ body }) => { edited(); run('INSERT INTO rows(title,page,query,position,enabled) VALUES(?,?,?,?,?)', ...rowInput(body)); return { ok: true }; });
+A('PUT', '/rows/:id', ({ params, body }) => { edited(); run('UPDATE rows SET title=?,page=?,query=?,position=?,enabled=? WHERE id=?', ...rowInput(body), +params.id); return { ok: true }; });
+A('DELETE', '/rows/:id', ({ params }) => { edited(); run('DELETE FROM rows WHERE id=?', +params.id); return { ok: true }; });
 
 A('GET', '/settings', () => Object.fromEntries(Object.entries(SETTING_DEFS).map(([k, d]) =>
   [k, d.secret ? { secret: true, set: !!setting(k) } : { value: setting(k) }])));
@@ -147,7 +166,7 @@ A('PUT', '/settings', ({ s, body }) => {
     setSetting(k, String(v).trim());
     log('info', 'admin', `${s.user.email} changed setting ${k}`);
   }
-  if ('language' in body || 'tmdb_key' in body) run('DELETE FROM cache');
+  if ('language' in body || 'tmdb_key' in body) run(`DELETE FROM cache WHERE key NOT LIKE 'rows:%' AND key NOT LIKE 'job:%' AND key!='calendar'`);
   return { ok: true };
 });
 
@@ -193,6 +212,16 @@ export function backup() {
   return name;
 }
 A('GET', '/backups', () => readdirSync(BACKUPS).filter(f => f.endsWith('.db')).sort().reverse().map(name => ({ name, size: statSync(join(BACKUPS, name)).size })));
+// The chosen backup takes effect when the server starts again; the present database is kept as a file.
+A('POST', '/backups/:name/restore', ({ s, params }) => {
+  if (!/^app-[\w-]+\.db$/.test(params.name) || !readdirSync(BACKUPS).includes(params.name)) throw fail(404, 'Not found');
+  const test = new DatabaseSync(join(BACKUPS, params.name), { readOnly: true });
+  const good = test.prepare('PRAGMA quick_check').get().quick_check === 'ok'; test.close();
+  if (!good) throw fail(400, 'This backup is damaged');
+  copyFileSync(join(BACKUPS, params.name), join(DATA_DIR, 'restore.db'));
+  log('warn', 'backup', `${s.user.email} chose ${params.name} to be restored at the next start`);
+  return { ok: true };
+});
 A('POST', '/backups', () => ({ name: backup() }));
 A('GET', '/backups/:name', ({ res, params }) => {
   if (!/^app-[\w-]+\.db$/.test(params.name)) throw fail(404, 'Not found');

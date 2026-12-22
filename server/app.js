@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { log, get } from './db.js';
 import { routes } from './routes.js';
 import './admin.js';
+import './extra.js';
 import { clearPages } from './catalog.js';
 import { session } from './auth.js';
 import { IMG } from './tmdb.js';

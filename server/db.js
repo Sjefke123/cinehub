@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createGunzip } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
-import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, createReadStream, createWriteStream } from 'node:fs';
+import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync, createReadStream, createWriteStream } from 'node:fs';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,15 @@ const fresh = !existsSync(join(DATA_DIR, 'app.db')) && existsSync(seed) && proce
 if (fresh) { // unpacked in small pieces, to stay within the memory of a small server
   await pipeline(createReadStream(seed, { highWaterMark: 1 << 20 }), createGunzip({ chunkSize: 1 << 20 }), createWriteStream(join(DATA_DIR, 'app.db.part')));
   renameSync(join(DATA_DIR, 'app.db.part'), join(DATA_DIR, 'app.db'));
+}
+
+// A backup chosen under Admin replaces the database at the next start; the current one is kept beside the backups.
+const restore = join(DATA_DIR, 'restore.db');
+if (existsSync(restore)) {
+  const live = join(DATA_DIR, 'app.db');
+  if (existsSync(live)) { const old = new DatabaseSync(live); old.exec('PRAGMA wal_checkpoint(TRUNCATE)'); old.close(); renameSync(live, join(DATA_DIR, 'backups', `before-restore-${Date.now()}.db`)); }
+  for (const x of ['-wal', '-shm']) rmSync(live + x, { force: true });
+  renameSync(restore, live);
 }
 
 export const db = new DatabaseSync(join(DATA_DIR, 'app.db'));
@@ -34,6 +43,7 @@ CREATE TABLE IF NOT EXISTS titles(id INTEGER PRIMARY KEY, source TEXT NOT NULL, 
   detail TEXT, detail_at INTEGER, hidden INTEGER DEFAULT 0, featured INTEGER DEFAULT 0, added INTEGER NOT NULL,
   UNIQUE(source, type, ext_id));
 CREATE INDEX IF NOT EXISTS titles_pop ON titles(popularity DESC);
+CREATE INDEX IF NOT EXISTS titles_trailer ON titles(popularity DESC) WHERE json_extract(detail,'$.trailer') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS titles_type ON titles(type, popularity DESC);
 CREATE VIRTUAL TABLE IF NOT EXISTS titles_fts USING fts5(name, original_name, cast_names, directors, tokenize="unicode61 remove_diacritics 2");
 CREATE TABLE IF NOT EXISTS providers(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, logo TEXT, website TEXT, enabled INTEGER NOT NULL DEFAULT 1);
@@ -52,10 +62,22 @@ CREATE TABLE IF NOT EXISTS lists(profile_id INTEGER NOT NULL REFERENCES profiles
 CREATE TABLE IF NOT EXISTS downloads(id INTEGER PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles ON DELETE CASCADE,
   source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rows(id INTEGER PRIMARY KEY, title TEXT NOT NULL, page TEXT NOT NULL DEFAULT 'home', query TEXT NOT NULL, position INTEGER NOT NULL, enabled INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS blocked(profile_id INTEGER NOT NULL REFERENCES profiles ON DELETE CASCADE, title_id INTEGER NOT NULL REFERENCES titles ON DELETE CASCADE, PRIMARY KEY(profile_id, title_id));
+CREATE TABLE IF NOT EXISTS usage(profile_id INTEGER NOT NULL REFERENCES profiles ON DELETE CASCADE, day TEXT NOT NULL, seconds REAL NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(profile_id, day));
+CREATE TABLE IF NOT EXISTS follows(profile_id INTEGER NOT NULL REFERENCES profiles ON DELETE CASCADE, kind TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(profile_id, kind, name));
+CREATE TABLE IF NOT EXISTS reviews(id INTEGER PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles ON DELETE CASCADE, title_id INTEGER NOT NULL REFERENCES titles ON DELETE CASCADE,
+  stars INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, UNIQUE(profile_id, title_id));
+CREATE TABLE IF NOT EXISTS verifications(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS adapters(id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, health TEXT NOT NULL DEFAULT 'not checked', detail TEXT, ms INTEGER, checked INTEGER, synced INTEGER, items INTEGER);
+CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(name, title_id UNINDEXED, season UNINDEXED, episode UNINDEXED, tokenize="unicode61 remove_diacritics 2");
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL, secret INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, level TEXT NOT NULL, area TEXT NOT NULL, message TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cache(key TEXT PRIMARY KEY, body TEXT NOT NULL, expires INTEGER NOT NULL);
 `);
+
+// Columns added after the first release. Existing rows keep their data.
+for (const [table, column, type] of [['titles', 'kids', 'INTEGER'], ['sources', 'content', 'TEXT'], ['profiles', 'daily_minutes', 'INTEGER NOT NULL DEFAULT 0'], ['profiles', 'autostart', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'verified', 'INTEGER NOT NULL DEFAULT 0']])
+  if (!db.prepare(`SELECT 1 FROM pragma_table_info(?) WHERE name=?`).get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
 
 export const all = (sql, ...p) => db.prepare(sql).all(...p);
 export const get = (sql, ...p) => db.prepare(sql).get(...p);
@@ -104,71 +126,34 @@ export function setSetting(key, value) {
   run('INSERT INTO settings(key,value,secret) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, stored, secret);
 }
 
-if (!get('SELECT 1 FROM rows')) {
-  const defaults = [
-    ['more', 'Trending Movies', { type: 'movie', sort: 'popularity' }],
-    ['more', 'Popular Series', { type: 'tv', sort: 'popularity' }],
-    ['more', 'On Netflix', { service: 'Netflix', sort: 'popularity' }],
-    ['more', 'New Releases', { sort: 'newest' }],
-    ['more', 'Top Rated', { sort: 'rating' }],
-    ['more', 'Popular Anime', { anime: '1', sort: 'popularity' }],
-    ['more', 'On Disney Plus', { service: 'Disney Plus' }],
-    ['more', 'On Prime Video', { service: 'Amazon Prime Video' }],
-    ['more', 'On Apple TV', { service: 'Apple TV' }],
-    ['more', 'On HBO Max', { service: 'HBO Max' }],
-    ['more', 'Recently Added', { sort: 'added' }],
-    ['movie', 'Action Movies', { playable: '1', type: 'movie', genre: 'Action' }],
-    ['movie', 'Adventure Movies', { playable: '1', type: 'movie', genre: 'Adventure' }],
-    ['movie', 'Horror Movies', { playable: '1', type: 'movie', genre: 'Horror' }],
-    ['movie', 'Thriller Movies', { playable: '1', type: 'movie', genre: 'Thriller' }],
-    ['movie', 'Mystery Movies', { playable: '1', type: 'movie', genre: 'Mystery' }],
-    ['movie', 'Science Fiction Movies', { playable: '1', type: 'movie', genre: 'Science Fiction' }],
-    ['movie', 'Fantasy Movies', { playable: '1', type: 'movie', genre: 'Fantasy' }],
-    ['movie', 'Comedy Movies', { playable: '1', type: 'movie', genre: 'Comedy' }],
-    ['movie', 'Romance Movies', { playable: '1', type: 'movie', genre: 'Romance' }],
-    ['movie', 'Crime Movies', { playable: '1', type: 'movie', genre: 'Crime' }],
-    ['movie', 'Documentaries', { playable: '1', type: 'movie', genre: 'Documentary' }],
-    ['movie', 'Animation Movies', { playable: '1', type: 'movie', genre: 'Animation' }],
-    ['movie', 'Family Movies', { playable: '1', type: 'movie', genre: 'Family' }],
-    ['movie', 'War Movies', { playable: '1', type: 'movie', genre: 'War' }],
-    ['movie', 'Western Movies', { playable: '1', type: 'movie', genre: 'Western' }],
-    ['movie', 'Music Movies', { playable: '1', type: 'movie', genre: 'Music' }],
-    ['movie', 'History Movies', { playable: '1', type: 'movie', genre: 'History' }],
-    ['movie', 'Classics', { playable: '1', type: 'movie', yearTo: '1989' }],
-    ['movie', 'Korean Movies', { playable: '1', type: 'movie', language: 'ko' }],
-    ['movie', 'Japanese Movies', { playable: '1', type: 'movie', language: 'ja' }],
-    ['movie', 'Dutch Movies', { playable: '1', type: 'movie', language: 'nl' }],
-    // Series and Anime show what plays in the app; what plays elsewhere is listed on the page of other services.
-    ['tv', 'Watch Now', { playable: '1', type: 'tv' }],
-    ['tv', 'Science and Discovery', { playable: '1', type: 'tv', genre: 'Documentary' }],
-    ['tv', 'History', { playable: '1', type: 'tv', genre: 'History' }],
-    ['tv', 'For the Family', { playable: '1', type: 'tv', genre: 'Family' }],
-    ['tv', 'Cartoons', { playable: '1', type: 'tv', genre: 'Animation' }],
-    ['tv', 'More Cartoons and Shorts', { playable: '1', type: 'movie', genre: 'Animation' }],
-    ['anime', 'Watch Now', { playable: '1', anime: '1' }],
-    ['anime', 'Newest', { playable: '1', anime: '1', sort: 'newest' }],
-    ['anime', 'Oldest', { playable: '1', anime: '1', sort: 'oldest' }],
-    ['anime', 'More Animation', { playable: '1', genre: 'Animation' }],
-    ['more', 'Netflix Series', { type: 'tv', service: 'Netflix' }],
-    ['more', 'Top Rated Series', { type: 'tv', sort: 'rating' }],
-    ['more', 'Drama Series', { type: 'tv', genre: 'Drama' }],
-    ['more', 'Comedy Series', { type: 'tv', genre: 'Comedy' }],
-    ['more', 'Crime Series', { type: 'tv', genre: 'Crime' }],
-    ['more', 'Korean Series', { type: 'tv', language: 'ko' }],
-    ['more', 'Dutch Series', { type: 'tv', language: 'nl' }],
-    ['more', 'Anime Movies', { anime: '1', type: 'movie' }],
-    ['more', 'Anime on Netflix', { anime: '1', service: 'Netflix' }],
-    ['more', 'Anime on Crunchyroll', { anime: '1', service: 'Crunchyroll' }]
-  ];
-  defaults.forEach(([page, title, q], i) => run('INSERT INTO rows(page,title,query,position) VALUES(?,?,?,?)', page, title, JSON.stringify(q), i));
-}
-
-// The home page: complete films that play inside the app.
-if (!get(`SELECT 1 FROM rows WHERE page='home'`)) {
-  [['Popular Now', {}], ['Series', { type: 'tv' }], ['Comedy', { genre: 'Comedy' }], ['Horror', { genre: 'Horror' }], ['Science Fiction', { genre: 'Science Fiction' }], ['Crime', { genre: 'Crime' }], ['Thriller', { genre: 'Thriller' }],
-    ['Western', { genre: 'Western' }], ['Animation', { genre: 'Animation' }], ['Adventure', { genre: 'Adventure' }], ['Romance', { genre: 'Romance' }], ['Drama', { genre: 'Drama' }], ['War', { genre: 'War' }],
-    ['Documentaries', { genre: 'Documentary' }], ['Music', { genre: 'Music' }], ['Newer Free Films', { yearFrom: '1970' }], ['The 1930s to 1960s', { yearFrom: '1930', yearTo: '1969' }], ['Silent Era', { yearTo: '1929' }]]
-    .forEach(([title, q], i) => run('INSERT INTO rows(page,title,query,position) VALUES(?,?,?,?)', 'home', title, JSON.stringify({ playable: '1', ...q }), i));
+// Default rows. A new version of this list replaces rows the administrator never changed.
+const P = { playable: '1' }, M = { ...P, type: 'movie' }, T = { ...P, type: 'tv' }, A = { anime: '1' }, K = { ...P, kids: '1' };
+const ROWS = {
+  home: [['Popular Movies', M], ['Popular Series', T], ['Popular Anime', { ...P, ...A }], ['Kids & Family', K], ['Recently Added', { ...P, sort: 'added' }], ['Famous Movies: Trailers', { trailer: '1', type: 'movie' }],
+    ['Best Action', { ...P, genre: 'Action' }], ['Best Animation', { ...M, genre: 'Animation' }], ['Science Fiction', { ...P, genre: 'Science Fiction' }], ['Horror', { ...P, genre: 'Horror' }],
+    ['Popular Documentaries', { ...M, genre: 'Documentary' }], ['Nature', { ...P, genre: 'Nature' }], ['Famous Series: Trailers', { trailer: '1', type: 'tv' }], ['Drama', { ...P, genre: 'Drama' }], ['Comedy', { ...P, genre: 'Comedy' }],
+    ['Technology and Space', { ...P, genre: 'Technology' }], ['Sport', { ...P, genre: 'Sport' }], ['Music', { ...P, genre: 'Music' }], ['Games', { ...P, genre: 'Gaming' }], ['Hidden Gems', { ...M, gems: '1' }], ['Coming Soon', { soon: '1' }], ['Top Rated on Other Services', { sort: 'rating', yearFrom: '2000' }]],
+  movie: [['Full Length Movies', { ...M, long: '1' }], ['Famous Movies: Trailers', { trailer: '1', type: 'movie' }], ['Animation', { ...M, genre: 'Animation' }], ['Science Fiction', { ...M, genre: 'Science Fiction' }], ['Horror', { ...M, genre: 'Horror' }], ['Drama', { ...M, genre: 'Drama' }],
+    ['Documentaries', { ...M, genre: 'Documentary' }], ['Nature', { ...M, genre: 'Nature' }], ['Thriller', { ...M, genre: 'Thriller' }], ['Action', { ...M, genre: 'Action' }], ['Comedy', { ...M, genre: 'Comedy' }], ['Newest', { ...M, sort: 'newest' }],
+    ['Superhero Trailers', { trailer: '1', type: 'movie', genre: 'Superhero' }], ['Animated Movies: Trailers', { trailer: '1', type: 'movie', genre: 'Animation' }], ['Coming Soon', { soon: '1', type: 'movie' }]],
+  tv: [['Watch Now', T], ['Famous Series: Trailers', { trailer: '1', type: 'tv' }], ['Cartoons', { ...T, genre: 'Animation' }], ['Science and Discovery', { ...T, genre: 'Documentary' }], ['Learn Something', { ...T, genre: 'Education' }], ['Comedy', { ...T, genre: 'Comedy' }],
+    ['Action and Adventure', { ...T, genre: 'Action' }], ['Technology and Space', { ...T, genre: 'Technology' }], ['Sport', { ...T, genre: 'Sport' }], ['Music', { ...T, genre: 'Music' }], ['For the Family', { ...T, genre: 'Family' }], ['Coming Soon', { soon: '1', type: 'tv' }]],
+  anime: [['Watch Now', { ...P, ...A }], ['English Dub', { ...P, ...A, audio: 'dub' }], ['Subtitled', { ...P, ...A, audio: 'sub' }], ['Trailers', { ...A, trailer: '1' }], ['Popular Series on Other Services', { ...A, type: 'tv', playable: 'other' }], ['Anime Movies', { ...A, type: 'movie', sort: 'popularity' }],
+    ['On Netflix', { ...A, service: 'Netflix' }], ['On Crunchyroll', { ...A, service: 'Crunchyroll' }], ['Coming Soon', { ...A, soon: '1' }]],
+  kids: [['Watch Now', { ...K, type: 'tv' }], ['Pokémon and Anime', { ...K, ...A }], ['Cartoons', { ...K, type: 'tv', genre: 'Animation' }], ['Learn and Discover', { ...K, genre: 'Education' }], ['Animals', { ...K, genre: 'Animals' }], ['Adventures', { ...K, genre: 'Adventure' }], ['Songs', { ...K, genre: 'Music' }],
+    ['Movies and Shorts', { ...K, type: 'movie' }], ['Movie Trailers', { kids: '1', trailer: '1' }]],
+  more: [['Trending Movies', { type: 'movie', sort: 'popularity', yearFrom: '2000' }], ['Popular Series', { type: 'tv', sort: 'popularity' }], ['On Netflix', { service: 'Netflix', sort: 'popularity', yearFrom: '2000' }], ['New Releases', { sort: 'newest' }], ['Top Rated', { sort: 'rating', yearFrom: '2000' }],
+    ['Popular Anime', { ...A, sort: 'popularity' }], ['On Disney Plus', { service: 'Disney Plus', yearFrom: '2000' }], ['On Prime Video', { service: 'Amazon Prime Video' }], ['On Apple TV', { service: 'Apple TV', yearFrom: '2000' }], ['On HBO Max', { service: 'HBO Max' }], ['On Videoland', { service: 'Videoland' }],
+    ['Netflix Series', { type: 'tv', service: 'Netflix' }], ['Top Rated Series', { type: 'tv', sort: 'rating' }], ['Drama Series', { type: 'tv', genre: 'Drama' }], ['Comedy Series', { type: 'tv', genre: 'Comedy' }], ['Crime Series', { type: 'tv', genre: 'Crime' }], ['Korean Series', { type: 'tv', language: 'ko' }], ['Dutch Series', { type: 'tv', language: 'nl' }],
+    ['Anime on Netflix', { ...A, service: 'Netflix' }], ['Anime on Crunchyroll', { ...A, service: 'Crunchyroll' }]]
+};
+const VERSION = 'rows:3';
+if (!get('SELECT 1 FROM cache WHERE key=?', VERSION)) {
+  if (!get(`SELECT 1 FROM cache WHERE key='rows:edited'`)) {
+    run('DELETE FROM rows');
+    for (const [page, list] of Object.entries(ROWS)) list.forEach(([title, q], i) => run('INSERT INTO rows(page,title,query,position) VALUES(?,?,?,?)', page, title, JSON.stringify(q), i));
+  }
+  run('INSERT INTO cache VALUES(?,?,?)', VERSION, '1', 9e15);
 }
 
 // A fresh install has nothing to back up yet; the first backup follows a day later.
