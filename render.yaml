@@ -1,0 +1,18 @@
+# Free trial hosting on Render. The free plan has no permanent storage: accounts, lists and uploads
+# are lost whenever the service restarts. Use a paid plan with a disk (and DATA_DIR on it) for real use.
+services:
+  - type: web
+    name: cinehub
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: node --version
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"

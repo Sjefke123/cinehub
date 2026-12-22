@@ -2,6 +2,7 @@ import http from 'node:http';
 import { createReadStream, statSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { fileURLToPath } from 'node:url';
 import { log, get } from './db.js';
 import { routes } from './routes.js';
 import './admin.js';
@@ -9,7 +10,7 @@ import { clearPages } from './catalog.js';
 import { session } from './auth.js';
 import { IMG } from './tmdb.js';
 
-const PUBLIC = new URL('../public', import.meta.url).pathname;
+const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 

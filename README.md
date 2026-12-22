@@ -27,6 +27,10 @@ Voor uploads met opschaling moet `ffmpeg` op de server staan.
 
 ## Online zetten
 
+**Gratis proberen (Render):** `render.yaml` staat klaar. Kies op Render **New → Blueprint** en deze opslagplaats. Nog niet op Render zelf getest. Het gratis plan heeft geen vaste opslag: accounts, lijsten en uploads verdwijnen bij elke herstart, ook na 15 minuten zonder bezoekers.
+
+**Voor echt gebruik:**
+
 Draai achter een reverse proxy met HTTPS (Caddy, nginx) die `X-Forwarded-Proto` doorgeeft, en vul het publieke adres in. HTTPS is nodig voor installeren als app en offline kijken. Zet `TRUST_PROXY=1` alleen achter je eigen proxy. Bewaar de map `data/` (database, `secret.key`, back-ups). Er is een `Dockerfile`; die is nog niet gebouwd of getest.
 
 Terugzetten van een back-up: stop de server, verwijder `data/app.db-wal` en `data/app.db-shm`, kopieer het bestand uit `data/backups/` naar `data/app.db` en start opnieuw.

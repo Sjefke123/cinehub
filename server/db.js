@@ -3,12 +3,13 @@ import { gunzipSync } from 'node:zlib';
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-export const DATA_DIR = resolve(process.env.DATA_DIR || new URL('../data', import.meta.url).pathname);
+export const DATA_DIR = resolve(process.env.DATA_DIR || fileURLToPath(new URL('../data', import.meta.url)));
 mkdirSync(join(DATA_DIR, 'backups'), { recursive: true });
 
 // A fresh install starts with the bundled catalogue (public metadata only, no accounts).
-const seed = new URL('../seed/app.db.gz', import.meta.url).pathname;
+const seed = fileURLToPath(new URL('../seed/app.db.gz', import.meta.url));
 if (!existsSync(join(DATA_DIR, 'app.db')) && existsSync(seed) && process.env.NO_SEED !== '1') writeFileSync(join(DATA_DIR, 'app.db'), gunzipSync(readFileSync(seed)));
 
 export const db = new DatabaseSync(join(DATA_DIR, 'app.db'));
