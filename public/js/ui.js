@@ -1,0 +1,100 @@
+// DOM helper: all dynamic text goes through text nodes, never through innerHTML.
+export function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'bg') el.style.backgroundImage = `url(${JSON.stringify(v)})`;
+    else if (k in el && k !== 'list') el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...children.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false));
+  return el;
+}
+
+export async function api(path, { method = 'GET', body } = {}) {
+  let res;
+  try {
+    res = await fetch(`/api${path}`, { method, headers: { 'x-requested-with': 'app', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
+  } catch { throw Object.assign(new Error('No connection to the server'), { offline: true }); }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw Object.assign(new Error(data?.error || `Error ${res.status}`), { status: res.status });
+  return data;
+}
+
+// Pages open at once from memory and are refreshed in the background.
+const memory = new Map();
+export function cachedApi(path) {
+  const load = () => api(path).then(data => { memory.set(path, { data, at: Date.now() }); return data; });
+  const hit = memory.get(path);
+  if (!hit || Date.now() - hit.at > 10 * 60e3) return load();
+  if (Date.now() - hit.at > 30e3) load().catch(() => {});
+  return Promise.resolve(hit.data);
+}
+export const forgetPages = () => memory.clear();
+
+// Resting on a card fetches its detail page ahead of the click.
+let ahead = null, resting;
+const prefetch = id => { if (ahead?.id !== id || Date.now() - ahead.at > 20e3) ahead = { id, at: Date.now(), data: api(`/titles/${id}`).catch(() => null) }; };
+export async function takeTitle(id) {
+  const hit = ahead; ahead = null;
+  return hit && String(hit.id) === String(id) && Date.now() - hit.at < 20e3 && await hit.data || api(`/titles/${id}`);
+}
+
+let timer;
+export function toast(message) {
+  const t = document.getElementById('toast');
+  t.textContent = message; t.classList.add('show');
+  clearTimeout(timer); timer = setTimeout(() => t.classList.remove('show'), 3500);
+}
+export const guard = fn => async (...args) => { try { await fn(...args); } catch (e) { toast(e.message); } };
+
+export const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : null;
+export const external = (href, text, cls = 'btn') => h('a', { class: cls, href: safeUrl(href) || '#', target: '_blank', rel: 'noopener noreferrer' }, text);
+export const bytes = n => !n ? '—' : n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.ceil(n / 1e6)} MB`;
+export const clock = s => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60) % 60, hr = Math.floor(s / 3600); return `${hr ? hr + ':' + String(m).padStart(2, '0') : m}:${String(s % 60).padStart(2, '0')}`; };
+
+const tile = t => h('div', { class: 'poster text', style: `--h:${((t.id || 1) * 47) % 360}` }, h('b', {}, t.name), t.year && h('small', {}, t.year));
+const facts = t => [t.year, t.rating ? `★ ${t.rating.toFixed(1)}` : null, t.episode ? `S${t.season} E${t.episode}` : null].filter(Boolean).join(' · ');
+// A poster that fails to load becomes the same title tile used when no free poster exists.
+export const poster = t => { if (!t.poster) return tile(t); const img = h('img', { class: 'poster', src: t.poster, alt: t.name, loading: 'lazy', decoding: 'async', onerror: () => { const other = img.src.replace('//upload.wikimedia.org/', '//thumb.wikimedia.org/'); if (other !== img.src) img.src = other; else img.replaceWith(tile(t)); } }); return img; };
+export const card = (t, rank) => h('a', { class: `card${typeof rank === 'number' ? ' ranked' : ''}`, href: `#/title/${t.id}`,
+  onpointerenter: e => { clearTimeout(resting); if (e.pointerType === 'mouse') resting = setTimeout(() => prefetch(t.id), 150); }, onpointerleave: () => clearTimeout(resting) },
+  typeof rank === 'number' && h('b', { class: 'rank', 'aria-label': `Number ${rank + 1}` }, rank + 1),
+  h('div', { class: 'art' }, poster(t), h('div', { class: 'over' }, h('strong', {}, t.name), h('small', {}, facts(t)), h('small', {}, (t.genres || []).slice(0, 2).join(' · ')))),
+  t.percent !== undefined && h('div', { class: 'bar' }, h('i', { style: `width:${t.percent}%` })),
+  h('span', {}, t.name), h('small', {}, facts(t)));
+export function strip(items) {
+  const track = h('div', { class: 'strip' }, items);
+  const move = d => () => track.scrollBy({ left: d * track.clientWidth * 0.85, behavior: 'smooth' });
+  return h('div', { class: 'rail' }, h('button', { class: 'arrow left', 'aria-label': 'Previous titles', onclick: move(-1) }, '‹'), track,
+    h('button', { class: 'arrow right', 'aria-label': 'Next titles', onclick: move(1) }, '›'));
+}
+export const row = (title, items, more, ranked) => h('section', { class: 'row' }, h('h2', { class: 'pad' }, title, more && h('a', { class: 'all', href: more }, 'See all ›')),
+  strip(items.map((t, i) => card(t, ranked ? i : null))));
+export const grid = items => h('div', { class: 'grid' }, items.map(card));
+
+export function field(label, props) {
+  const input = props.options ? h('select', { name: props.name }, props.options.map(([v, t]) => h('option', { value: v, selected: String(v) === String(props.value ?? '') }, t)))
+    : h(props.type === 'textarea' ? 'textarea' : 'input', { ...props, type: props.type === 'textarea' ? null : props.type || 'text' });
+  if (props.type === 'checkbox') return h('label', { class: 'check' }, input, label);
+  return h('label', {}, label, input);
+}
+
+export function formData(form) {
+  const out = {};
+  for (const el of form.elements) if (el.name) out[el.name] = el.type === 'checkbox' ? el.checked : el.value;
+  return out;
+}
+
+export function dialog(title, fields, submitText, onSubmit) {
+  const error = h('div', { class: 'bad' });
+  const d = h('dialog', { onclose: () => d.remove() }, h('form', { onsubmit: async e => {
+    e.preventDefault();
+    try { await onSubmit(formData(e.target)); d.close(); } catch (err) { error.textContent = err.message; }
+  } }, h('h3', {}, title), fields, error,
+  h('div', { class: 'actions' }, h('button', { class: 'primary' }, submitText), h('button', { type: 'button', onclick: () => d.close() }, 'Cancel'))));
+  document.body.append(d); d.showModal();
+  return d;
+}

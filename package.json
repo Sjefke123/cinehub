@@ -1,0 +1,14 @@
+{
+  "name": "cinehub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Legaal streamingplatform: catalogus, speler, downloads, profielen en beheer",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "admin": "node --disable-warning=ExperimentalWarning server/create-admin.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/api.test.js",
+    "e2e": "node --disable-warning=ExperimentalWarning test/e2e.js"
+  }
+}
