@@ -101,9 +101,9 @@ export function setSetting(key, value) {
 
 if (!get('SELECT 1 FROM rows')) {
   const defaults = [
+    ['home', 'Watch Free Right Here', { playable: '1', sort: 'popularity' }],
     ['home', 'Trending Movies', { type: 'movie', sort: 'popularity' }],
     ['home', 'Popular Series', { type: 'tv', sort: 'popularity' }],
-    ['home', 'Watch Free Right Here', { playable: '1', sort: 'popularity' }],
     ['home', 'On Netflix', { service: 'Netflix', sort: 'popularity' }],
     ['home', 'New Releases', { sort: 'newest' }],
     ['home', 'Top Rated', { sort: 'rating' }],
@@ -158,4 +158,12 @@ if (!get('SELECT 1 FROM rows')) {
     ['anime', 'Anime on Crunchyroll', { anime: '1', service: 'Crunchyroll' }]
   ];
   defaults.forEach(([page, title, q], i) => run('INSERT INTO rows(page,title,query,position) VALUES(?,?,?,?)', page, title, JSON.stringify(q), i));
+}
+
+// The Free page: complete films that play inside the app.
+if (!get(`SELECT 1 FROM rows WHERE page='free'`)) {
+  [['Popular Free Films', {}], ['Comedy', { genre: 'Comedy' }], ['Horror', { genre: 'Horror' }], ['Science Fiction', { genre: 'Science Fiction' }], ['Crime', { genre: 'Crime' }], ['Thriller', { genre: 'Thriller' }],
+    ['Western', { genre: 'Western' }], ['Animation', { genre: 'Animation' }], ['Adventure', { genre: 'Adventure' }], ['Romance', { genre: 'Romance' }], ['Drama', { genre: 'Drama' }], ['War', { genre: 'War' }],
+    ['Documentaries', { genre: 'Documentary' }], ['Music', { genre: 'Music' }], ['Newer Free Films', { yearFrom: '1970' }], ['The 1930s to 1960s', { yearFrom: '1930', yearTo: '1969' }], ['Silent Era', { yearTo: '1929' }]]
+    .forEach(([title, q], i) => run('INSERT INTO rows(page,title,query,position) VALUES(?,?,?,?)', 'free', title, JSON.stringify({ playable: '1', ...q }), i));
 }

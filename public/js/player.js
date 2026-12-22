@@ -27,6 +27,7 @@ export async function openPlayer(title, source, { offline, onClose } = {}) {
   }
 
   const video = h('video', { playsInline: true, autoplay: true });
+  if (!offline && downloads.openHost(source.url)) video.crossOrigin = 'anonymous'; // keeps upscaling possible
   const variants = (title.sources || [source]).filter(s => same(s, source) && s.kind === source.kind);
   const playBtn = h('button', { 'aria-label': 'Play or pause', onclick: () => video.paused ? video.play() : video.pause() }, '⏸');
   const time = h('span', {}, '0:00 / 0:00');
@@ -44,7 +45,7 @@ export async function openPlayer(title, source, { offline, onClose } = {}) {
     [['1080', 'Upscale: Auto 1080p'], ['2160', 'Upscale: 4K'], ['0', 'Upscale: Off']].map(([v, t]) => h('option', { value: v, selected: v === enhanceMode }, t)));
   const speed = h('select', { 'aria-label': 'Playback speed', onchange: () => { video.playbackRate = +speed.value; } }, [0.5, 0.75, 1, 1.25, 1.5, 2].map(v => h('option', { value: v, selected: v === 1 }, `${v}×`)));
   enhance = upscaler(video, text => { if (state.textContent !== text) state.textContent = text; });
-  const direct = s => !offline && s.kind === 'mp4' && new URL(s.url, location.href).origin !== location.origin ? `/api/stream/${s.id}` : s.url;
+  const direct = s => !offline && downloads.openHost(s.url) ? s.url : !offline && s.kind === 'mp4' && new URL(s.url, location.href).origin !== location.origin ? `/api/stream/${s.id}` : s.url;
   const audio = h('select', { 'aria-label': 'Audio track', hidden: true });
   const quality = h('select', { 'aria-label': 'Video quality', hidden: true });
   const full = () => document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen ? root.requestFullscreen() : video.webkitEnterFullscreen?.();
@@ -108,10 +109,12 @@ export async function openPlayer(title, source, { offline, onClose } = {}) {
     if (next && !offline) { toast('Next episode starts in 5 seconds'); timers.push(setTimeout(playNext, 5000)); }
   });
   video.addEventListener('click', () => playBtn.click());
-  let retried = false;
+  let retried = false, relayed = false;
   video.addEventListener('error', () => {
+    // Straight from an open archive first, then through our own relay.
+    if (!offline && !relayed && video.crossOrigin && source.id) { relayed = true; video.dataset.at = video.currentTime; video.src = `/api/stream/${source.id}`; return; }
     // If our own relay fails, play straight from the source; upscaling is then unavailable.
-    if (!offline && !retried && video.src.includes('/api/stream/') && !source.url.startsWith('/')) { retried = true; upscale.value = '0'; enhance.set(0); video.dataset.at = video.currentTime; video.src = source.url; return; }
+    if (!offline && !retried && video.src.includes('/api/stream/') && !source.url.startsWith('/')) { retried = true; video.removeAttribute('crossorigin'); upscale.value = '0'; enhance.set(0); video.dataset.at = video.currentTime; video.src = source.url; return; }
     toast('This video cannot be played');
     if (!offline) api(`/report/${source.id}`, { method: 'POST' }).catch(() => {});
   });

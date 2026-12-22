@@ -23,6 +23,8 @@ export const settings = {
   get deleteWatched() { return localStorage.getItem('dl.deleteWatched') === '1'; }, set deleteWatched(v) { localStorage.setItem('dl.deleteWatched', v ? '1' : '0'); },
   get nextEpisode() { return localStorage.getItem('dl.next') === '1'; }, set nextEpisode(v) { localStorage.setItem('dl.next', v ? '1' : '0'); }
 };
+// Open archives allow reading their files directly, which spares our own server.
+export const openHost = url => /^https:\/\/(upload\.wikimedia\.org|archive\.org)\//.test(url);
 export const owner = () => localStorage.getItem('owner') || '';
 export const keyFor = source => `${owner()}:${source.id}`;
 export const list = async () => (await tx('items', 'readonly', s => s.getAll())).filter(i => i.key.startsWith(`${owner()}:`));
@@ -54,7 +56,9 @@ export async function download(title, source) {
       const r = await fetch(t.src, { signal: abort.signal });
       if (r.ok) meta.subtitles.push({ lang: t.lang, label: t.label, text: await r.text() });
     }
-    const res = await fetch(`/api/download/${source.id}`, { headers: meta.received ? { range: `bytes=${meta.received}-` } : {}, signal: abort.signal });
+    const options = { headers: meta.received ? { range: `bytes=${meta.received}-` } : {}, signal: abort.signal };
+    let res = openHost(source.url) ? await fetch(source.url, { ...options, credentials: 'omit' }).catch(e => { if (abort.signal.aborted) throw e; }) : null;
+    if (!res?.ok) res = await fetch(`/api/download/${source.id}`, options);
     if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Error ${res.status}`);
     if (meta.received && res.status !== 206) { // server ignored the range: start over
       await tx('chunks', 'readwrite', s => s.delete(range(key)));

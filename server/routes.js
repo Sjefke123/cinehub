@@ -308,7 +308,7 @@ route('GET', '/api/download/:source', 'profile', async ({ req, res, s, params })
   if (!src.downloadable || src.kind !== 'mp4') throw fail(403, 'Downloading is not allowed for this source');
   if (!req.headers.range || req.headers.range.startsWith('bytes=0-')) run('INSERT INTO downloads(profile_id,source_id,created) VALUES(?,?,?)', s.profile.id, src.id, now());
   if (isUpload(src.url)) return void sendFile(req, res, src.url, `video-${src.id}.mp4`);
-  await proxy(req, res, src.url, `video-${src.id}.mp4`);
+  await proxy(req, res, src.url, `video-${src.id}.${/\.webm$/i.test(src.url) ? 'webm' : 'mp4'}`);
 });
 // Same-origin playback, needed for uploads and for upscaling (browsers only allow reading pixels of same-origin video).
 route('GET', '/api/stream/:source', 'profile', async ({ req, res, s, params }) => {

@@ -1,5 +1,6 @@
 // Keyless catalogue: Wikidata (films, streaming-service ids), TVmaze (series, anime) and open films on YouTube / Internet Archive.
 import { createHash } from 'node:crypto';
+import { importFree } from './free.js';
 import { db, get, all, run, now, setting, log } from './db.js';
 import { upsertTitle, index } from './catalog.js';
 import { configured, certificationAge } from './tmdb.js';
@@ -18,7 +19,7 @@ const LANGS = { English: 'en', Japanese: 'ja', Korean: 'ko', Dutch: 'nl', German
 const strip = html => String(html || '').replace(/<\/p>|<br\s*\/?>/g, ' ').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, '\'').trim();
 const https = u => u ? u.replace(/^http:/, 'https:') : null;
 
-function transaction(fn) {
+export function transaction(fn) {
   db.exec('BEGIN');
   try { fn(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
@@ -84,7 +85,7 @@ async function importSeries() {
 }
 
 /* ---------- Wikidata ---------- */
-const sparql = async query => (await request(WIKI(), { method: 'POST', headers: { accept: 'application/sparql-results+json', 'user-agent': 'StreamingCatalog/1.0', 'content-type': 'application/x-www-form-urlencoded' },
+export const sparql = async query => (await request(WIKI(), { method: 'POST', headers: { accept: 'application/sparql-results+json', 'user-agent': 'StreamingCatalog/1.0', 'content-type': 'application/x-www-form-urlencoded' },
   body: new URLSearchParams({ query }).toString() })).results.bindings;
 const PROPS = { P31: 'kind', P57: 'director', P161: 'cast', P136: 'genre', P495: 'country', P364: 'language', P577: 'date', P4947: 'movie', P4983: 'tv', P8600: 'maze', P1874: 'netflix', P7595: 'disneyM', P7596: 'disneyS',
   P8055: 'prime', P9586: 'appleM', P9751: 'appleS', P8298: 'hbo', P3383: 'poster', P18: 'photo', P1657: 'mpa', P272: 'studio', P58: 'writer', P86: 'music' };
@@ -114,7 +115,7 @@ export function wikidataTitle(f) {
       const genres = [...values('genre'), ...values('kind')].map(x => x.en || '');
       const poster = (values('poster')[0] || values('photo')[0])?.v, photos = [...values('poster'), ...values('photo')].map(x => x.v);
       const cert = values('mpa')[0]?.en || null, cast = names('cast').slice(0, 20);
-      id = upsertTitle({ source, ext_id, type, name: f.name, original_name: f.en || f.name, overview: f.about || '', poster: poster ? commons(poster, 500) : null, release_date: date, year: date ? +date.slice(0, 4) : null,
+      id = upsertTitle({ source, ext_id, type, name: f.name, original_name: f.en || f.name, overview: f.about || '', poster: poster ? commons(poster, 500) : undefined, release_date: date, year: date ? +date.slice(0, 4) : null,
         popularity: f.links, language: values('language').map(x => x.iso).find(Boolean) || null, countries: [...new Set(values('country').map(x => x.code).filter(Boolean))].join(','), genres: JSON.stringify(genreNames(genres)),
         cast_names: cast.join(', '), directors: names('director').join(', '), anime: genres.some(g => /anime/i.test(g)) ? 1 : 0, certification: cert, age: certificationAge(cert),
         detail: JSON.stringify({ cast: cast.map(name => ({ name })), photos: photos.map(p => ({ thumb: commons(p, 500), full: commons(p, 1280) })), writers: names('writer'), music: names('music'), studios: names('studio').slice(0, 5),
@@ -170,7 +171,7 @@ async function importOpenFilms() {
       const video = yt && await youtubeCheck(yt);
       const official = video && /\/@Blender(Official|Studio)$/.test(video.author_url || '');
       if (!official && !archive) { log('warn', 'open', `${name}: official video not found`); continue; }
-      const art = official ? `https://i.ytimg.com/vi/${yt}/maxresdefault.jpg` : null;
+      const art = official ? `https://i.ytimg.com/vi/${yt}/${name === 'Sintel' ? 'hqdefault' : 'maxresdefault'}.jpg` : null;
       const id = upsertTitle({ source: 'open', ext_id: yt || archive, type: 'movie', name, year, release_date: `${year}-01-01`, overview: official ? 'An open film by Blender. Watch it here in full, for free.' : 'An animated feature by Nina Paley, released under CC0.',
         poster: art || `https://archive.org/services/img/${archive}`, backdrop: art, popularity: 95, language: 'en', genres: JSON.stringify(['Animation', genre]), directors: official ? '' : 'Nina Paley' });
       if (official && !get(`SELECT 1 FROM sources WHERE title_id=? AND kind='youtube'`, id))
@@ -186,6 +187,7 @@ export async function openSync() {
   Object.assign(openState, { running: true, titles: 0, errors: 0 });
   try {
     await importOpenFilms();
+    await importFree().catch(e => { openState.errors++; log('error', 'free', e.message); });
     if (!configured()) {
       await importSeries().catch(e => { openState.errors++; log('error', 'open', e.message); });
       openState.step = 'Loading photos for popular series';
@@ -201,6 +203,6 @@ export async function openSync() {
 
 /* ---------- search links ---------- */
 // These open the service's own search page; they do not claim the title is there.
-const SEARCH = [['JustWatch', 'https://www.justwatch.com/nl/zoek?q='], ['YouTube', 'https://www.youtube.com/results?search_query='], ['Netflix', 'https://www.netflix.com/search?q='],
+const SEARCH = [['Internet Archive', 'https://archive.org/search?query='], ['JustWatch', 'https://www.justwatch.com/nl/zoek?q='], ['YouTube', 'https://www.youtube.com/results?search_query='], ['Netflix', 'https://www.netflix.com/search?q='],
   ['Prime Video', 'https://www.primevideo.com/search?phrase='], ['Plex', 'https://watch.plex.tv/search?q='], ['Rakuten TV', 'https://www.rakuten.tv/nl/search?q=']];
 export const searchLinks = t => SEARCH.map(([name, base]) => ({ name, url: base + encodeURIComponent(name === 'YouTube' ? `${t.name} ${t.year || ''} ${t.type === 'movie' ? 'film' : 'serie'}` : t.name) }));

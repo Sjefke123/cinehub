@@ -25,6 +25,10 @@ Optioneel, onder **Admin → APIs and settings**:
 
 Voor uploads met opschaling moet `ffmpeg` op de server staan.
 
+## Gratis films
+
+De pagina **Free** toont ruim 4.000 volledige films die in de app zelf spelen. Ze komen van Wikimedia Commons (alleen vrije bestanden) en het Internet Archive (alleen Amerikaanse films die Wikidata als publiek domein vastlegt). De licentie en bron staan bij elke film. De server vult de lijst wekelijks aan. Klopt een recht volgens jou niet, zet de bron dan uit onder **Admin**.
+
 ## Online zetten
 
 **Gratis proberen (Render):** `render.yaml` staat klaar. Kies op Render **New → Blueprint** en deze opslagplaats. Nog niet op Render zelf getest. Het gratis plan heeft geen vaste opslag: accounts, lijsten en uploads verdwijnen bij elke herstart, ook na 15 minuten zonder bezoekers.

@@ -46,11 +46,14 @@ export async function browse(name, { go }) {
   const seasonal = h('div');
   if (name === 'anime') cachedApi('/anime/season').then(season => season.length && seasonal.replaceChildren(seasonRow(season, go))).catch(() => {});
   return page(
-    data.heroes.length ? billboard(data.heroes) : h('h1', { class: 'pad' }, { home: 'Welcome', movie: 'Movies', tv: 'Series', anime: 'Anime' }[name]),
-    data.top10.length > 0 && row(`Top 10 ${{ home: 'Most Popular', movie: 'Movies', tv: 'Series' }[name]}`, data.top10, null, true),
+    data.heroes.length ? billboard(data.heroes) : h('h1', { class: 'pad' }, { home: 'Welcome', free: 'Free', movie: 'Movies', tv: 'Series', anime: 'Anime' }[name]),
+    data.top10.length > 0 && row(`Top 10 ${{ home: 'Most Popular', free: 'Free Films', movie: 'Movies', tv: 'Series' }[name]}`, data.top10, null, true),
     setupHint(),
     data.rows.map(r => row(r.title, r.items, r.query && `#/search?${new URLSearchParams(r.query)}`)),
     seasonal,
+    name === 'free' && h('section', { class: 'pad' }, h('h2', {}, 'More free and legal places to watch'), h('p', { class: 'muted' }, 'These play in their own app or website. Some ask for a free account or show ads.'),
+      h('div', { class: 'actions' }, [['NPO Start', 'https://npo.nl/start'], ['Plex', 'https://watch.plex.tv'], ['Rakuten TV', 'https://www.rakuten.tv/nl'], ['ARTE', 'https://www.arte.tv/en/'], ['YouTube', 'https://www.youtube.com'], ['Internet Archive', 'https://archive.org/details/movies']]
+        .map(([n, u]) => external(u, `${n} ↗`, 'btn')))),
     !data.rows.length && h('p', { class: 'pad muted' }, 'Nothing here yet.')
   );
 }

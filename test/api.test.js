@@ -198,6 +198,7 @@ test('admin: block, hide, rows, providers, logs, backups, status', async () => {
 test('keyless catalogue: Wikidata, TVmaze and open films', async () => {
   await admin.put('/api/admin/settings', { tmdb_key: '' });
   const { openSync, openState } = await import('../server/open.js');
+  const { run } = await import('../server/db.js');
   await openSync();
   assert.equal(openState.finished > 0, true);
   const find = async q => ok(await admin.get(`/api/search?${new URLSearchParams(q)}`)).results;
@@ -206,6 +207,10 @@ test('keyless catalogue: Wikidata, TVmaze and open films', async () => {
   assert.equal(d.directors, 'Wiki Regisseur'); assert.equal(d.certification, 'R'); assert.deepEqual(d.genres, ['Horror']);
   assert.deepEqual(d.providers.map(p => [p.name, p.kind, p.link]), [['Netflix', 'page', 'https://www.netflix.com/title/123']]);
   assert.ok(d.searchLinks.some(l => l.name === 'YouTube'));
+  assert.deepEqual(d.sources.map(s => [s.quality, s.downloadable, s.url.includes('/Heel.webm/')]), [['720p', true, true], ['480p', true, true]], 'only the complete film, not a trailer, fragment or 9 GB original');
+  assert.match(d.sources[0].license, /^Public domain/); assert.match(d.poster, /thumb\/a\/ab\/Heel\.webm/);
+  assert.ok(ok(await admin.get('/api/pages/free')).rows[0].items.some(t => t.id === film.id));
+  run('DELETE FROM sources WHERE title_id=?', film.id);
   assert.ok(!(await find({ available: '1' })).some(t => t.id === film.id), 'a service page is not a claim of availability');
   assert.equal((await find({ service: 'Netflix' })).length, 2);
   const [show] = await find({ q: 'Mazeserie' });

@@ -14,7 +14,7 @@ function drawNav(path) {
   if (!me?.profile) return nav.replaceChildren();
   const link = (href, text) => h('a', { href, class: path === href.slice(1) ? 'on' : '' }, text);
   nav.replaceChildren(h('a', { class: 'brand', href: '#/' }, me.site),
-    h('nav', {}, link('#/', 'Home'), link('#/movies', 'Movies'), link('#/series', 'Series'), link('#/anime', 'Anime'), link('#/search', '🔍 Search'), link('#/library', 'My List'), link('#/downloads', 'Downloads'),
+    h('nav', {}, link('#/', 'Home'), link('#/free', 'Free'), link('#/movies', 'Movies'), link('#/series', 'Series'), link('#/anime', 'Anime'), link('#/search', '🔍 Search'), link('#/library', 'My List'), link('#/downloads', 'Downloads'),
       me.user.role === 'admin' && !me.profile.kids && link('#/admin', 'Admin')),
     h('a', { href: '#/profiles', 'aria-label': 'Profiles' }, views.avatar(me.profile)));
 }
@@ -37,6 +37,7 @@ async function render() {
     else if (!me.user) content = views.authPage(['register', 'forgot', 'reset'].includes(a) ? a : 'login', ctx);
     else if (!me.profile || a === 'profiles') content = views.profilesPage(null, ctx);
     else if (!a) content = await views.browse('home', ctx);
+    else if (a === 'free') content = await views.browse('free', ctx);
     else if (a === 'movies') content = await views.browse('movie', ctx);
     else if (a === 'series') content = await views.browse('tv', ctx);
     else if (a === 'anime') content = await views.browse('anime', ctx);
@@ -55,7 +56,7 @@ async function render() {
   shown = location.hash;
   drawNav(path);
   view.replaceChildren(content);
-  if (!qs) window.scrollTo(0, [undefined, '', 'movies', 'series', 'anime'].includes(a) && positions.get(shown) || 0);
+  if (!qs) window.scrollTo(0, [undefined, '', 'free', 'movies', 'series', 'anime'].includes(a) && positions.get(shown) || 0);
 }
 
 async function reload() {
@@ -77,7 +78,7 @@ async function reload() {
   downloads.resumeAll().catch(() => {});
   // Fetch the other main pages quietly so switching is immediate.
   const later = window.requestIdleCallback || (f => setTimeout(f, 1500));
-  later(async () => { for (const p of ['home', 'movie', 'tv', 'anime']) await cachedApi(`/pages/${p}`).catch(() => {}); });
+  later(async () => { for (const p of ['home', 'free', 'movie', 'tv', 'anime']) await cachedApi(`/pages/${p}`).catch(() => {}); });
 }
 
 async function syncPending() {

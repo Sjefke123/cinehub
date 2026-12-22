@@ -8,7 +8,7 @@ export async function setup() {
   const mocks = await startMocks();
   Object.assign(process.env, {
     DATA_DIR: mkdtempSync(join(tmpdir(), 'cinehub-')), TMDB_BASE: `${mocks.base}/tmdb`, TMDB_IMG: `${mocks.base}/img`, ARCHIVE_BASE: `${mocks.base}/archive`,
-    YOUTUBE_BASE: `${mocks.base}/youtube`, JIKAN_BASE: `${mocks.base}/jikan`, GOOGLE_TOKEN_URL: `${mocks.base}/google-token`, SMTP_INSECURE: '1', NO_SEED: '1', TVMAZE_BASE: `${mocks.base}/maze`, WIKIDATA_URL: `${mocks.base}/wiki`, ALLOW_LOCAL_SOURCES: '1'
+    YOUTUBE_BASE: `${mocks.base}/youtube`, JIKAN_BASE: `${mocks.base}/jikan`, GOOGLE_TOKEN_URL: `${mocks.base}/google-token`, SMTP_INSECURE: '1', NO_SEED: '1', TVMAZE_BASE: `${mocks.base}/maze`, WIKIDATA_URL: `${mocks.base}/wiki`, COMMONS_API: `${mocks.base}/commons`, ALLOW_LOCAL_SOURCES: '1'
   });
   const { server } = await import('../server/app.js');
   await new Promise(ok => server.listen(0, '127.0.0.1', ok));

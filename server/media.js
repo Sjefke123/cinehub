@@ -45,7 +45,8 @@ export async function checkSource(s) {
         status = /text\/html/.test(type) ? 'broken' : 'ok';
         const size = +(res.headers.get('content-range')?.split('/')[1] || 0);
         if (size && s.kind === 'mp4') run('UPDATE sources SET size=? WHERE id=?', size, s.id);
-      } else reason = `status ${res.status}`;
+      } else if (res.status === 429 || res.status === 503) status = s.status || 'unchecked'; // busy is not broken
+      else reason = `status ${res.status}`;
       await res.body?.cancel();
     }
   } catch (e) { reason = e.message; }
@@ -55,7 +56,8 @@ export async function checkSource(s) {
 }
 
 export async function checkAll() {
-  const list = all('SELECT * FROM sources WHERE active=1');
+  // The sources checked longest ago first; with thousands of films a run covers a part of them.
+  const list = all('SELECT * FROM sources WHERE active=1 ORDER BY COALESCE(checked,0) LIMIT 150');
   let broken = 0;
   for (const s of list) if (await checkSource(s) === 'broken') broken++;
   return { checked: list.length, broken };

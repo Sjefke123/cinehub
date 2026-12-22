@@ -38,6 +38,7 @@ export const forgetPages = () => memory.clear();
 let ahead = null, resting;
 const prefetch = id => { if (ahead?.id !== id || Date.now() - ahead.at > 20e3) ahead = { id, at: Date.now(), data: api(`/titles/${id}`).catch(() => null) }; };
 export async function takeTitle(id) {
+  clearTimeout(resting); // a late prefetch would hold data from before the viewer's next action
   const hit = ahead; ahead = null;
   return hit && String(hit.id) === String(id) && Date.now() - hit.at < 20e3 && await hit.data || api(`/titles/${id}`);
 }
