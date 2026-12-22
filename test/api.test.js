@@ -249,6 +249,20 @@ test('official channels: episodes, honest labels, kids pick, no duplicates', asy
   ids.yugi = yugi.id;
 });
 
+test('anime: single official episodes are attached to the real series and labelled honestly', async () => {
+  const { EPISODES, importAnime } = await import('../server/anime.js'), { get, run } = await import('../server/db.js');
+  for (const show of Object.values(EPISODES)) for (const [code, id] of Object.entries(show.videos)) { assert.match(code, /^(full|\d+x\d+)$/); assert.match(id, /^[\w-]{11}$/); }
+  const id = get(`SELECT id FROM titles WHERE source='tvmaze' AND ext_id='7'`).id, before = Object.keys(EPISODES);
+  EPISODES[7] = { name: 'Mazeserie', from: 'Test', audio: 'English dub', videos: { '1x1': 'animeep0001', '2x1': 'dust0000003' } };
+  assert.equal(await importAnime(), 1, 'a video that may not play on other sites is left out'); assert.equal(await importAnime(), 0);
+  let t = ok(await admin.get(`/api/titles/${id}`));
+  assert.equal(t.playable, true); assert.equal(t.part, 1, 'one episode is not shown as the whole series'); assert.equal(t.sources[0].content, 'episode');
+  assert.equal(ok(await admin.post('/api/play', { titleId: id, season: 1, episode: 1 })).source.url, 'animeep0001');
+  EPISODES[7].videos = { full: 'animefull01' }; assert.equal(await importAnime(), 1);
+  t = ok(await admin.get(`/api/titles/${id}`)); assert.equal(t.part, 0); assert.equal(t.sources[0].content, 'season');
+  delete EPISODES[7]; assert.deepEqual(Object.keys(EPISODES), before); run('DELETE FROM sources WHERE title_id=?', id); run('DELETE FROM episodes_fts WHERE title_id=?', id);
+});
+
 test('playback picks the best working source and explains when nothing plays', async () => {
   const media = `${env.mocks.base}/media`, { run, get } = await import('../server/db.js');
   const film = ok(await admin.post('/api/admin/titles', { name: 'Bronnenfilm', type: 'movie' })).id;

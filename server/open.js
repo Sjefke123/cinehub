@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { importFree } from './free.js';
 import { importTrailers, importStudioTrailers } from './channels.js';
 import { db, get, all, run, now, setting, log } from './db.js';
-import { upsertTitle, index } from './catalog.js';
+import { upsertTitle, index, ENGLISH } from './catalog.js';
 import { configured, certificationAge } from './tmdb.js';
 import { archiveImport, youtubeCheck } from './external.js';
 
@@ -48,7 +48,7 @@ function servicePage(titleId, name, link) {
 /* ---------- TVmaze ---------- */
 function mazeTitle(s) {
   const anime = s.genres.includes('Anime') || (s.type === 'Animation' && s.language === 'Japanese');
-  const id = upsertTitle({ source: 'tvmaze', ext_id: String(s.id), type: 'tv', name: s.name, original_name: s.name, overview: strip(s.summary), poster: https(s.image?.medium), release_date: s.premiered,
+  const id = upsertTitle({ source: 'tvmaze', ext_id: String(s.id), type: 'tv', name: ENGLISH[s.name] || s.name, original_name: s.name, overview: strip(s.summary), poster: https(s.image?.medium), release_date: s.premiered,
     year: s.premiered ? +s.premiered.slice(0, 4) : null, rating: s.rating?.average || null, popularity: (s.weight || 0) + (s.rating?.average || 0) * 2, language: LANGS[s.language] || null,
     countries: (s.network || s.webChannel)?.country?.code || '', genres: JSON.stringify(genreNames([...s.genres, s.type])), anime: anime ? 1 : 0 });
   if (s.webChannel?.name && /^https?:\/\//.test(s.officialSite || '')) servicePage(id, s.webChannel.name, https(s.officialSite));
@@ -160,6 +160,8 @@ export async function importWikidata() {
 
 /* ---------- films that play inside the app ---------- */
 // Published by the makers themselves under Creative Commons. Each YouTube video is checked against the maker's channel first.
+// The makers' own posters, free to use (CC BY), at Wikimedia Commons.
+const POSTERS = { 'Big Buck Bunny': 'https://upload.wikimedia.org/wikipedia/commons/c/c5/Big_buck_bunny_poster_big.jpg', Sintel: 'https://upload.wikimedia.org/wikipedia/commons/8/8f/Sintel_poster.jpg' };
 const OPEN_FILMS = [['Big Buck Bunny', 2008, 'aqz-KE-bpKQ', 'BigBuckBunny_124', 'Comedy'], ['Sintel', 2010, 'eRsGyueVLvQ', 'Sintel', 'Fantasy'], ['Tears of Steel', 2012, 'R6MlUcmOul8', null, 'Science Fiction'],
   ['Elephants Dream', 2006, 'TLkA0RELQ1g', null, 'Science Fiction'], ['Cosmos Laundromat', 2015, 'Y-rmzh0PI3c', null, 'Fantasy'], ['Spring', 2019, 'WhWc3b3KhnY', null, 'Fantasy'], ['Agent 327: Operation Barbershop', 2017, 'mN0zPOpADL4', null, 'Action'],
   ['Charge', 2022, 'UXqq0ZvbOnk', null, 'Action'], ['Sprite Fright', 2021, '_cMxraX_5RE', null, 'Horror'], ['Coffee Run', 2020, 'PVGeM40dABA', null, 'Comedy'], ['HERO', 2018, 'pKmSdY56VtY', null, 'Action'],
@@ -172,9 +174,9 @@ async function importOpenFilms() {
       const video = yt && await youtubeCheck(yt);
       const official = video && /\/@Blender(Official|Studio)$/.test(video.author_url || '');
       if (!official && !archive) { log('warn', 'open', `${name}: official video not found`); continue; }
-      const art = official ? `https://i.ytimg.com/vi/${yt}/${name === 'Sintel' ? 'hqdefault' : 'maxresdefault'}.jpg` : null;
+      const art = official ? `https://i.ytimg.com/vi/${yt}/maxresdefault.jpg` : null;
       const id = upsertTitle({ source: 'open', ext_id: yt || archive, type: 'movie', name, year, release_date: `${year}-01-01`, overview: official ? 'An open film by Blender. Watch it here in full, for free.' : 'An animated feature by Nina Paley, released under CC0.',
-        poster: art || `https://archive.org/services/img/${archive}`, backdrop: art, popularity: 95, language: 'en', genres: JSON.stringify(['Animation', genre]), directors: official ? '' : 'Nina Paley' });
+        poster: POSTERS[name] || art || `https://archive.org/services/img/${archive}`, backdrop: name === 'Sintel' ? null : art, popularity: 95, language: 'en', genres: JSON.stringify(['Animation', genre]), directors: official ? '' : 'Nina Paley' });
       if (official && !get(`SELECT 1 FROM sources WHERE title_id=? AND kind='youtube'`, id))
         run(`INSERT INTO sources(title_id,kind,url,label,license,active,status,checked) VALUES(?,'youtube',?,'YouTube · Blender','Official YouTube embed by the maker',1,'ok',?)`, id, yt, now());
       if (archive) { await archiveImport(archive, id); run(`UPDATE sources SET active=1 WHERE title_id=? AND kind='mp4' AND status='unchecked'`, id); }

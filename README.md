@@ -29,6 +29,7 @@ Voor uploads met opschaling moet `ffmpeg` op de server staan.
 
 Elke kaart zegt eerlijk wat je krijgt: **PLAY** (hele film of aflevering), **CLIPS** (korte fragmenten), **TRAILER** of **OTHER SITE** (opent bij de dienst zelf). De bronnen:
 
+- **Bekende anime** (`server/anime.js`): losse afleveringen en hele seizoenen die de uitgever zelf gratis op YouTube zet (Crunchyroll, RetroCrush, TMS, It's Anime). De kaart toont hoeveel afleveringen hier spelen.
 - **Officiële YouTube-kanalen** (`server/channels.js`): films, afleveringen en trailers van de maker zelf, in de speler van YouTube. Elke dag komen nieuwe video's erbij. Een video komt er alleen in als YouTube zegt dat hij op andere sites mag spelen, in het land van de server.
 - **Wikimedia Commons en Internet Archive** (`server/free.js`): vrije films vanaf 2000 in HD, ook te downloaden.
 
@@ -56,7 +57,7 @@ Een back-up terugzetten kan onder **Admin → Backups**; het gebeurt bij de volg
 - **Opschalen**: de speler maakt beeld onder 1080p in de browser groter en scherper (4K kan ook). Uploads worden op de server omgezet. Opschalen voegt geen echt detail toe en werkt niet op YouTube-video's.
 - **Ondertiteling**: Engels staat automatisch aan als een bron die heeft. Ondertiteling in een upload wordt overgenomen; een .srt of .vtt kun je toevoegen.
 - **Gegevens**: Wikidata (CC0), TVmaze (CC BY-SA, bronvermelding verplicht), Wikimedia Commons, Internet Archive.
-- **Mobiel**: installeerbare web-app voor Android, iOS en desktop. iOS kan downloads wissen bij langdurig niet-gebruik.
+- **Mobiel**: installeerbare web-app (knop **Install app** op Home) voor Android, iOS en desktop. iOS kan downloads wissen bij langdurig niet-gebruik.
 
 ## Opbouw
 

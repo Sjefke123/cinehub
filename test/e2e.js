@@ -19,6 +19,8 @@ await api.post('/api/admin/sync', { tmdbOnly: true });
 while ((await api.get('/api/admin/stats')).data.sync.running) await new Promise(r => setTimeout(r, 50));
 const find = async q => (await api.get(`/api/search?${q}`)).data.results[0].id;
 const film = await find('q=alfa'), series = await find('language=ko');
+// The controls hide while nobody moves, so move first, as a viewer does.
+const closePlayer = async () => { await page.mouse.move(300, 300); await page.mouse.move(320, 310); await page.click('button[aria-label="Close"]'); };
 const media = `${env.mocks.base}/media`;
 const add = body => api.post('/api/admin/sources', { license: 'eigen testopname', ...body });
 await add({ titleId: film, kind: 'mp4', url: `${media}/clip.webm`, quality: '360p', downloadable: true, introStart: 0, introEnd: 20, subtitles: [{ lang: 'en', label: 'English', url: `${media}/nl.vtt` }] });
@@ -90,11 +92,11 @@ try {
     await video(v => { v.currentTime = 45; });
     await page.selectOption('select[aria-label="Video quality"]', { label: '180p' });
     await page.waitForFunction(() => { const v = document.querySelector('.player video'); return v.videoWidth === 320 && v.currentTime >= 44; });
-    await page.click('button[aria-label="Close"]');
+    await closePlayer();
     await page.waitForSelector('button:has-text("Continue watching")');
     await page.click('button:has-text("Continue watching")');
     await page.waitForFunction(() => document.querySelector('.player video')?.currentTime >= 43);
-    await page.click('button[aria-label="Close"]');
+    await closePlayer();
   });
   await step('serie: HLS en volgende aflevering', async () => {
     await page.goto(`${env.base}/#/title/${series}`);
@@ -105,7 +107,7 @@ try {
     await page.waitForSelector('.player b:has-text("E2")'); await playing();
     await video(v => { v.currentTime = v.duration - 0.5; });
     await page.waitForFunction(() => document.querySelector('.player video').ended);
-    await page.click('button[aria-label="Close"]');
+    await closePlayer();
   });
   await step('downloaden en offline afspelen', async () => {
     await page.goto(`${env.base}/#/title/${film}`);
@@ -127,7 +129,7 @@ try {
     await page.click('.panel >> button:has-text("Play")');
     await playing();
     assert.ok((await video(v => v.currentSrc)).startsWith('blob:'));
-    await page.click('button[aria-label="Close"]');
+    await closePlayer();
     await context.setOffline(false);
     await page.reload();
     await page.click('.panel >> button:has-text("Delete")');
@@ -168,10 +170,15 @@ try {
     await page.click('button:has-text("Block for a kids profile")'); await page.click('dialog button:has-text("Block")'); await page.waitForSelector('dialog', { state: 'detached' });
     await page.goto(`${env.base}/#/library`); await page.waitForSelector('h2:has-text("Weekend")'); await page.click('.chip:has-text("Horror")'); await page.waitForSelector('.chip.on');
     await page.goto(`${env.base}/#/profiles`); await page.click('a:has-text("Activity")'); await page.waitForSelector('.line:has-text("Testfilm Alfa") >> text=Allow again');
-    await page.goto(`${env.base}/#/title/${film}`); await page.click('button:has-text("Watch party")'); await page.waitForSelector('.code'); await page.click('text=Start for everyone'); await playing(); await page.click('button[aria-label="Close"]');
+    await page.goto(`${env.base}/#/title/${film}`); await page.click('button:has-text("Watch party")'); await page.waitForSelector('.code'); await page.click('text=Start for everyone'); await playing(); await closePlayer();
     await page.goto(`${env.base}/#/calendar`); await page.waitForSelector('h1:has-text("Calendar")'); await page.goto(`${env.base}/#/kids`); await page.waitForSelector('body.kids .chip');
     await page.goto(`${env.base}/#/profiles`); await page.selectOption('select:has(option[value=light])', 'light'); await page.waitForSelector('html.light'); await page.goto(`${env.base}/#/`); await page.waitForSelector('text=Popular Movies'); await page.screenshot({ path: `${SHOTS}/licht.png` });
     await page.evaluate(() => { localStorage.removeItem('theme'); document.documentElement.classList.remove('light'); });
+  });
+  await step('app installeren: uitleg en manifest', async () => {
+    await page.goto(`${env.base}/#/`); await page.locator('.install-app').click();
+    assert.match(await page.locator('dialog.install').innerText(), /Install CineHub/); await page.locator('dialog.install button').click();
+    const m = await page.evaluate(() => fetch('/manifest.webmanifest').then(r => r.json())); assert.equal(m.display, 'standalone'); assert.ok(m.icons.some(i => i.purpose === 'maskable') && m.icons.some(i => !i.purpose));
   });
   await step('beheerdashboard: alle tabbladen', async () => {
     await page.goto(`${env.base}/#/profiles`); await page.click('button:has-text("Sign out")');

@@ -20,9 +20,14 @@ export function index(id) {
   if (t) run('INSERT INTO titles_fts(rowid,name,original_name,cast_names,directors) VALUES(?,?,?,?,?)', id, t.name, t.original_name || '', `${t.cast_names || ''} ${parts(t.parts)}`, t.directors || '');
 }
 
+// Series that everybody knows by their English name. The Japanese name stays as the original name.
+export const ENGLISH = { 'Shigatsu wa Kimi no Uso': 'Your Lie in April', 'Bishoujo Senshi Sailor Moon': 'Sailor Moon', 'Bishoujo Senshi Sailor Moon Crystal': 'Sailor Moon Crystal', 'Mahou Shoujo Madoka Magica': 'Puella Magi Madoka Magica', 'Code Geass: Hangyaku no Lelouch': 'Code Geass: Lelouch of the Rebellion',
+  'Kuroko no Basuke': 'Kuroko’s Basketball', 'Shokugeki no Soma': 'Food Wars!', 'Kiseijuu: Sei no Kakuritsu': 'Parasyte: The Maxim', 'Saiki Kusuo no Ψ Nan': 'The Disastrous Life of Saiki K.', 'Kekkai Sensen': 'Blood Blockade Battlefront', 'Dragon Ball Kai': 'Dragon Ball Z Kai', 'Shin Chuuka Ichiban!': 'True Cooking Master Boy' };
+// How many episodes play here when it is not the whole series; 0 when a full season plays.
+const partOf = id => { const r = get(`SELECT COUNT(DISTINCT season*1000+episode) n, MAX(content='season') whole FROM sources WHERE title_id=? AND active=1 AND status!='broken'`, id); return r.whole ? 0 : r.n; };
 export function card(t) {
   return { id: t.id, type: t.type, name: t.name, poster: t.poster, backdrop: t.backdrop, year: t.year, rating: t.rating,
-    overview: t.overview, age: t.age, certification: t.certification, anime: !!t.anime, soon: !!t.release_date && t.release_date > new Date().toISOString().slice(0, 10), kids: t.kids !== null && t.kids !== undefined, clips: t.source === 'youtube' && t.type === 'tv' && !get(`SELECT 1 n FROM sources WHERE title_id=? AND active=1 AND COALESCE(content,'') NOT IN ('clip','trailer')`, t.id), playable: !!(t.playable ?? get(`SELECT 1 n FROM titles t WHERE t.id=? AND ${PLAYABLE}`, t.id)), genres: JSON.parse(t.genres || '[]'), trailer: t.trailer !== undefined ? !!t.trailer : /"trailer":"/.test(t.detail || '') };
+    overview: t.overview, age: t.age, certification: t.certification, anime: !!t.anime, soon: !!t.release_date && t.release_date > new Date().toISOString().slice(0, 10), kids: t.kids !== null && t.kids !== undefined, part: t.source !== 'youtube' && t.type === 'tv' ? partOf(t.id) : 0, clips: t.source === 'youtube' && t.type === 'tv' && !get(`SELECT 1 n FROM sources WHERE title_id=? AND active=1 AND COALESCE(content,'') NOT IN ('clip','trailer')`, t.id), playable: !!(t.playable ?? get(`SELECT 1 n FROM titles t WHERE t.id=? AND ${PLAYABLE}`, t.id)), genres: JSON.parse(t.genres || '[]'), trailer: t.trailer !== undefined ? !!t.trailer : /"trailer":"/.test(t.detail || '') };
 }
 
 const hasBlocks = id => !!get('SELECT 1 FROM blocked WHERE profile_id=? LIMIT 1', id);

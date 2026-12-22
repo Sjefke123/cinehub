@@ -29,7 +29,7 @@ function follow(party, p) {
 function youtube(root, top, title, source, { onClose, party, stop }) {
   const HOST = 'https://www.youtube-nocookie.com', resume = title.progress?.find(p => same(p, source));
   const start = !source.trailer && resume && resume.position < resume.duration * 0.95 ? Math.floor(resume.position) : 0;
-  const next = !source.trailer && (title.sources || []).filter(s => s.season > source.season || (s.season === source.season && s.episode > source.episode))[0];
+  const next = !source.trailer && source.content !== 'season' && (title.sources || []).filter(s => s.season > source.season || (s.season === source.season && s.episode > source.episode))[0];
   const playNext = () => openPlayer(title, next, { onClose });
   let now = 0, length = 0, state = -1, saved = 0, answered = false, ending = null, sync = null;
   const kind = { trailer: 'Trailer', clip: 'Clip' }[source.trailer ? 'trailer' : source.content];

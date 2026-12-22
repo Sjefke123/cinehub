@@ -1,7 +1,7 @@
 import { h, api, textSize, theme, cachedApi, takeTitle, toast, guard, card, row, strip, poster, field, formData, dialog, external, bytes } from './ui.js';
 import { openPlayer } from './player.js';
 import * as downloads from './downloads.js';
-import { playNow, homeExtras, franchiseRow, kidsFilters, reviews, collectionDialog, reportDialog, blockDialog, followButton, tastes, downloadHistory, AVATARS, emojiAvatar } from './more.js';
+import { playNow, homeExtras, installButton, franchiseRow, kidsFilters, reviews, collectionDialog, reportDialog, blockDialog, followButton, tastes, downloadHistory, AVATARS, emojiAvatar } from './more.js';
 
 export const state = { me: null };
 const KIND = { free: 'Free', ads: 'Free with ads', subscription: 'Subscription', rent: 'Rent', buy: 'Buy', page: 'Title page' };
@@ -149,7 +149,7 @@ function photoViewer(t, index) {
   show(index); document.body.append(d); d.showModal();
 }
 
-const CONTENT = { film: 'Film', feature: 'Full film', episode: 'Episode', clip: 'Clip', trailer: 'Trailer', video: 'Video' };
+const CONTENT = { film: 'Film', feature: 'Full film', episode: 'Episode', season: 'Full season', clip: 'Clip', trailer: 'Trailer', video: 'Video' };
 const licence = text => { const [, name, url] = text.match(/^(.*?)(?: · )?(https?:\/\/\S+)$/) || [, text]; return url ? h('a', { href: url, target: '_blank', rel: 'noopener', style: 'text-decoration:underline' }, name || 'Creative Commons', ' ↗') : text; };
 
 export async function titlePage(id, { go, params, refresh }) {
@@ -200,11 +200,11 @@ export async function titlePage(id, { go, params, refresh }) {
   if ((main || t.trailer) && params?.get('play')) { history.replaceState(null, '', `#/title/${t.id}`); setTimeout(() => main ? play(main) : playTrailer(), 0); }
   return page(
     h('div', { class: 'hero', bg: t.backdrop || '' }, h('div', { style: 'display:flex;gap:24px;align-items:flex-end;max-width:900px;flex-wrap:wrap' },
-      h('div', { style: 'width:170px' }, poster(t)),
+      h('div', { style: t.poster?.includes('i.ytimg.com') ? 'width:260px' : 'width:170px' }, poster(t)),
       h('div', { style: 'flex:1;min-width:260px' }, h('h1', {}, t.name), t.originalName && t.originalName !== t.name && h('div', { class: 'muted' }, t.originalName),
         t.tagline && h('i', {}, t.tagline),
         meta(t.releaseDate || t.year, t.runtime && `${t.runtime} min`, t.rating && `★ ${t.rating.toFixed(1)}`,
-          h('span', { class: 'badge' }, t.certification ? `Rated ${t.certification}` : 'No age rating'), t.kids && h('span', { class: 'badge free', title: 'Chosen for children by CineHub. This is not an official age rating.' }, 'Kids pick'), main && h('span', { class: 'badge' }, t.clips ? 'Clips and trailers' : t.type === 'movie' ? CONTENT[main.content] : 'Episodes'), t.genres.join(' · ')),
+          h('span', { class: 'badge' }, t.certification ? `Rated ${t.certification}` : 'No age rating'), t.kids && h('span', { class: 'badge free', title: 'Chosen for children by CineHub. This is not an official age rating.' }, 'Kids pick'), main && h('span', { class: 'badge' }, t.clips ? 'Clips and trailers' : t.type === 'movie' ? CONTENT[main.content] : t.part ? `${t.part} episode${t.part > 1 ? 's play' : ' plays'} here` : main.content === 'season' ? 'Full season' : 'Episodes'), t.genres.join(' · ')),
         h('div', { class: 'actions' },
           !main && h('a', { class: 'btn', href: '#where', onclick: e => { e.preventDefault(); document.getElementById('where').scrollIntoView({ behavior: 'smooth' }); } }, 'Not in this app: see where to watch'),
           main && h('button', { class: 'primary', onclick: () => play(main) }, t.progress.length ? '▶ Continue watching' : '▶ Play'),
@@ -217,6 +217,7 @@ export async function titlePage(id, { go, params, refresh }) {
       h('p', { style: 'max-width:800px' }, t.overview || 'No description available.'),
       t.directors && h('p', {}, h('span', { class: 'muted' }, t.type === 'tv' ? 'Created by: ' : 'Directed by: '), t.directors),
 
+      main && t.part > 0 && h('p', { class: 'notice' }, `The publisher put ${t.part === 1 ? 'one episode' : `${t.part} episodes`} on YouTube for free. ${t.part === 1 ? 'It plays' : 'They play'} right here. For the other episodes, see “Where to watch” below.`),
       main && t.type === 'tv' && seasons.length > 0 && h('div', {}, h('h2', {}, 'Episodes'),
         h('select', { 'aria-label': 'Season', onchange: e => showSeason(+e.target.value) }, seasons.map(s => h('option', { value: s.number, selected: s.number === firstSeason }, s.name || `Season ${s.number}`))), episodes),
       t.photos.length > 0 && h('div', {}, h('h2', {}, 'Photos'), h('div', { class: 'photos' }, t.photos.map((p, i) =>
@@ -370,7 +371,7 @@ export function profilesPage(_, { reload }) {
     h('label', { style: 'max-width:260px;margin:0 auto 20px' }, 'Colors', h('select', { onchange: e => { theme.value = e.target.value; } }, [['dark', 'Black'], ['light', 'Light']].map(([v, t]) => h('option', { value: v, selected: v === theme.value }, t)))),
     me.mail && !me.verified && h('p', { class: 'muted' }, 'Your email address is not confirmed yet. ', h('button', { class: 'small', onclick: guard(async () => { await api('/verify/send', { method: 'POST' }); toast('Email sent'); }) }, 'Send the link again')),
     !locked && me.profiles.length < 5 && h('button', { onclick: () => editProfile(null, reload) }, '+ Add profile'),
-    h('div', { class: 'actions', style: 'justify-content:center' },
+    h('div', { class: 'actions', style: 'justify-content:center' }, installButton(),
       h('button', { onclick: guard(async () => { await api('/logout', { method: 'POST' }); localStorage.removeItem('owner'); location.hash = '#/login'; await reload(); }) }, 'Sign out'),
       !locked && h('button', { class: 'danger', onclick: () => dialog('Delete account permanently', [field('Password', { name: 'password', type: 'password' })], 'Delete my account', async d => { await api('/account', { method: 'DELETE', body: d }); location.reload(); }) }, 'Delete account')));
 }

@@ -74,14 +74,18 @@ export const clock = s => { s = Math.max(0, Math.floor(s || 0)); const m = Math.
 
 const tile = t => h('div', { class: 'poster text', style: `--h:${((t.id || 1) * 47) % 360}` }, h('b', {}, t.name), t.year && h('small', {}, t.year));
 const facts = t => [t.year, t.rating ? `★ ${t.rating.toFixed(1)}` : null, t.episode ? `S${t.season} E${t.episode}` : null].filter(Boolean).join(' · ');
-// A poster that fails to load becomes the same title tile used when no free poster exists.
-export const poster = t => { if (!t.poster) return tile(t); const img = h('img', { class: 'poster', src: t.poster, alt: t.name, loading: 'lazy', decoding: 'async', onerror: () => { const other = img.src.replace('//upload.wikimedia.org/', '//thumb.wikimedia.org/'); if (other !== img.src) img.src = other; else img.replaceWith(tile(t)); } }); return img; };
+// A picture that fails to load is tried once more elsewhere and then becomes the title tile used when no free poster exists.
+export const poster = (t, src = t.poster) => { if (!src) return tile(t); const img = h('img', { class: `poster${isWide(src) ? ' land' : ''}`, src, alt: t.name, loading: 'lazy', decoding: 'async', onerror: () => { const other = img.src.replace('//upload.wikimedia.org/', '//thumb.wikimedia.org/').replace('/maxresdefault.jpg', '/hqdefault.jpg'); if (other !== img.src) img.src = other; else img.replaceWith(tile(t)); } }); return img; };
+// Pictures of videos are wide, posters are tall. A picture is never cut to the other shape: the rest is filled with a blurred copy.
+const isWide = src => /\bi\.ytimg\.com\//.test(src || '');
+const blur = src => h('img', { class: 'blur', src: src.replace('/maxresdefault.jpg', '/mqdefault.jpg'), alt: '', loading: 'lazy', decoding: 'async', onerror: e => e.target.remove() });
+const art = (t, wide) => { const src = wide && t.backdrop || t.poster; return src && isWide(src) !== !!wide && !(wide && t.backdrop) ? [blur(src), poster(t, src), !wide && h('b', { class: 'cap' }, t.name)] : [poster(t, src)]; };
 // The label says what really happens after a tap: a whole video, clips, only a trailer, or another website.
-const tag = t => t.playable ? h('i', { class: 'free-tag' }, t.clips ? '▶ CLIPS' : '▶ PLAY') : t.trailer ? h('i', { class: 'free-tag trailer' }, '▶ TRAILER') : h('i', { class: 'free-tag else' }, t.soon ? 'COMING SOON' : 'OTHER SITE ↗');
-export const card = (t, rank) => h('a', { class: `card${typeof rank === 'number' ? ' ranked' : ''}`, href: `#/title/${t.id}`,
+const tag = t => t.playable ? h('i', { class: 'free-tag' }, t.clips ? '▶ CLIPS' : t.part ? `▶ ${t.part} EPISODE${t.part > 1 ? 'S' : ''}` : '▶ PLAY') : t.trailer ? h('i', { class: 'free-tag trailer' }, '▶ TRAILER') : h('i', { class: 'free-tag else' }, t.soon ? 'COMING SOON' : 'OTHER SITE ↗');
+export const card = (t, rank, wide) => h('a', { class: `card${typeof rank === 'number' ? ' ranked' : ''}${wide ? ' wide' : ''}`, href: `#/title/${t.id}`,
   onpointerenter: e => { clearTimeout(resting); if (e.pointerType === 'mouse') resting = setTimeout(() => prefetch(t.id), 150); }, onpointerleave: () => clearTimeout(resting) },
   typeof rank === 'number' && h('b', { class: 'rank', 'aria-label': `Number ${rank + 1}` }, rank + 1),
-  h('div', { class: 'art' }, poster(t), tag(t), h('div', { class: 'over' }, h('strong', {}, t.name), h('small', {}, facts(t)), h('small', {}, (t.genres || []).slice(0, 2).join(' · ')))),
+  h('div', { class: 'art' }, art(t, wide), tag(t), h('div', { class: 'over' }, h('strong', {}, t.name), h('small', {}, facts(t)), h('small', {}, (t.genres || []).slice(0, 2).join(' · ')))),
   t.percent !== undefined && h('div', { class: 'bar' }, h('i', { style: `width:${t.percent}%` })),
   h('span', {}, t.name), h('small', {}, t.note || facts(t)));
 export function strip(items) {
@@ -91,7 +95,7 @@ export function strip(items) {
     h('button', { class: 'arrow right', 'aria-label': 'Next titles', onclick: move(1) }, '›'));
 }
 export const row = (title, items, more, ranked) => h('section', { class: 'row' }, h('h2', { class: 'pad' }, title, more && h('a', { class: 'all', href: more }, 'See all ›')),
-  strip(items.map((t, i) => card(t, ranked ? i : null))));
+  strip(items.map((t, i) => card(t, ranked ? i : null, !ranked && items.filter(x => isWide(x.poster)).length > items.length / 2))));
 export const grid = items => h('div', { class: 'grid' }, items.map(t => card(t)));
 
 export function field(label, props) {

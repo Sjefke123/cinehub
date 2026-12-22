@@ -4,10 +4,11 @@ import { get, all, run, now, log } from './db.js';
 import { upsertTitle } from './catalog.js';
 import { transaction, sparql } from './open.js';
 import { pool } from './free.js';
+import { importAnime } from './anime.js';
 import { youtubeCheck, embeddable } from './external.js';
 
 const FEEDS = () => process.env.YOUTUBE_BASE || 'https://www.youtube.com';
-const SKIP = /\bslut|prostitut|brides for sale|gamma protocol|trailer|teaser|making.of|showreel|\bvfx\b|behind the scenes|highlights|\bOST\b|music video|livestream|live stream|#shorts|coming soon|[぀-ヿ一-鿿]|\bUK:/i;
+const SKIP = /road from erebus|^nano\b|\bslut|prostitut|brides for sale|gamma protocol|trailer|teaser|making.of|showreel|\bvfx\b|behind the scenes|highlights|\bOST\b|music video|livestream|live stream|#shorts|coming soon|[぀-ヿ一-鿿]|\bUK:/i;
 const film = (id, channel, genres, more) => ({ id, channel, genres, kind: 'film', ...more });
 const show = (id, channel, name, genres, about, more) => ({ id, channel, name, genres, about, kind: 'series', ...more });
 
@@ -41,6 +42,7 @@ export const CHANNELS = [
   show('thomas', 'UC0qrcKuayvbMtPj-WXNFylA', 'Thomas & Friends', ['Animation', 'Family'], 'Episodes and clips from the official channel.', { kids: 0, rank: 74 }),
   show('wild-kratts', 'UCxEmDFo1yUbbxjEb9RjitVA', 'Wild Kratts', ['Animation', 'Animals', 'Education', 'Family'], 'Animal adventures from the official channel.', { kids: 6, rank: 70 }),
   show('lego', 'UCP-Ng5SXUEt0VE-TXqRdL6g', 'LEGO Mini Movies', ['Animation', 'Family'], 'Short animated films by LEGO.', { only: /mini movie|cartoon|animation|episode/i, kids: 6, rank: 76 }),
+  show('bakugan', 'UCZ8_wntNdHu_VVJUItyupqA', 'Bakugan', ['Anime', 'Animation', 'Action', 'Family'], 'Full episodes from the official Bakugan channel.', { only: /Bakugan Full Episodes/i, anime: 1, kids: 6, audio: 'English dub', rank: 88, words: 'Dan Drago Dragonoid Shun Brawlers' }),
   show('yu-gi-oh', 'UCZuVXrpKTUn_KEzRQgFgMWg', 'Yu-Gi-Oh! Duel Monsters', ['Anime', 'Animation', 'Action', 'Family'], 'Episodes of the original series, from the official Yu-Gi-Oh! channel.', { only: /Season \d+, Episode \d+/i, anime: 1, kids: 6, audio: 'English dub', rank: 89, words: 'Yugi Kaiba' }),
   show('vanguard', 'UCyaL8QllDEAYiqpFz0tBWog', 'Cardfight!! Vanguard', ['Anime', 'Animation', 'Action'], 'Episodes in Japanese with English subtitles, from the official channel.', { only: /^\[Sub(bed)?\]\s*\[Episode \d+\]/i, anime: 1, audio: 'Japanese, English subtitles', rank: 77 }),
   show('ultraman', 'UChqo-AhoiFreyqWG5zDvSaA', 'Ultraman', ['Action', 'Science Fiction'], 'Episodes with English voices, from the official English Ultraman channel.', { only: /episode \d+/i, not: /preview/i, audio: 'English dub', rank: 85,
@@ -192,9 +194,28 @@ async function series(c) {
   return added.length;
 }
 
+// The first video of a channel often has a poor picture. A number is the poster of the series at TVmaze, the rest is a chosen video.
+const ART = {
+  'bakugan': 26848, 'shaun': 704, 'beyblade': 4072, 'gundam-seed-destiny': 5361, 'yu-gi-oh': 4099, 'kurzgesagt': 21491, 'sesame-street': 6544, 'numberblocks': 25246, 'simons-cat': 6141, 'pingu': 6751, 'peppa-pig': 4972, 'vanguard': 5620,
+  'fireman-sam': 8207, 'booba': 53612, 'thomas': 6458, 'om-nom': 19111, 'scishow-kids': 59555, 'veritasium': 74837, 'wild-kratts': 9188, 'blippi': 60848, 'teletubbies': 8401, 'space-time': 51169, 'crash-course': 33709,
+  'pokemon-tv': 590, 'dragon-ball': 2368, 'mr-bean': 5251, 'tom-jerry': 4296, 'oggy': 2560, 'miraculous': 5557, 'zig-sharko': 45968, 'my-little-pony': 2818, 'paw-patrol': 894, 'natgeo': 'sPyAQQklc1s',
+  'bbc-earth': 'iDaHPi8HOGA', 'nasa': 'wzi3DLxWALg', 'mark-rober': 'T9xsTO6ujqM', 'red-bull': 'Hz2F_S3Tl0Y', 'ted-ed': 'o5S5YWSfoK4', 'cocomelon': '020g-0hhCAU', 'lego': '0ojJMO0TkU0', 'art-hub': '_g4vy7H8bdo',
+  'mkbhd': 'ESABTN4VtrA', 'free-school': '_kA-_aro3lI', 'ign': 'WfV-0Yv5vNY', 'disney-kids': 'lHhheCf0G1I', 'pbs-kids': 'PfgJJ2Sst6A', 'natgeo-kids': 'c013wYtubY4', 'super-simple': '-HOQGg7uuQQ',
+  'olympics': 'VZvoufQy8qc', 'tiny-desk': 'XfzpYcwiUrA', 'marvel-hq': '1g_kpintScQ', 'cartoon-network': 'e-L0OhQ_ZS0', 'disney-jr': 'cGdcARGaYjE'
+};
+export function dress() {
+  for (const [ext, art] of Object.entries(ART)) {
+    const poster = typeof art === 'number' ? get(`SELECT poster p FROM titles WHERE source='tvmaze' AND ext_id=?`, String(art))?.p : large(art);
+    if (poster) run(`UPDATE titles SET poster=? WHERE source='youtube' AND type='tv' AND ext_id=?`, poster, ext);
+    if (typeof art === 'string') run(`UPDATE titles SET backdrop=? WHERE source='youtube' AND type='tv' AND ext_id=?`, poster, ext);
+  }
+}
+
 export async function importChannels() {
   let count = 0;
   for (const c of CHANNELS) count += await (c.kind === 'film' ? films(c) : series(c)).catch(e => { log('warn', 'channels', `${c.id}: ${e.message}`); return 0; });
+  count += await importAnime();
+  dress();
   log('info', 'channels', `${count} new videos from official channels`);
   return count;
 }
@@ -233,9 +254,21 @@ const STUDIOS = { 'Sony Pictures': 'UCz97F7dMxBNOfGYu3rx8aCw', Universal: 'UCq0O
   Focus: 'UCU4SM3j_9TNWaSu8KdGV50g', Searchlight: 'UCor9rW6PgxSQ9vUPWQdnaYQ', 'Disney+': 'UCIrgJInjLS2BhlHOMDW7v0g', Marvel: 'UCvC4D8onUfXzvjTOM-dBfEA', 'Star Wars': 'UCZGYJFUizSax-yElQaFDp5Q', 'Warner Bros.': 'UCjmJDM5pRKbUlVIzDYYWb6g',
   Neon: 'UCpy5dRhZd-JbZP4NsrnLt1w', 'Aniplex USA': 'UCDb0peSmF5rLX7BvuTcJfCw', VIZ: 'UCV1da9peoqEwqr45bpTJsbQ', Crunchyroll: 'UC6pGDc4bFGD1_36IKv3FnYg', 'Netflix Anime': 'UCBSs9x2KzSLhyyA9IKyt4YA', HIDIVE: 'UCeFzTMpr7ik6oU5MT_YAYzg' };
 // Anime trailers uploaded by the publishers, checked by hand.
-const ANIME = { Naruto: null, 'Naruto: Shippūden': '22R0j8UKRzY', 'One Piece': 'c9B1fwBaOdo', 'Demon Slayer': null, 'Solo Leveling': 'YvGSK8mIlt8', 'Attack on Titan': 'MUCN-JwUvbY', 'My Hero Academia': 'zz37nGym3OQ', 'Jujutsu Kaisen': 'pkKu9hLT-t8', 'Death Note': 'NlJZ-YgAt-c',
-  Bleach: null, 'Bleach: Thousand-Year Blood War': '1sygUhb8Q2Y', 'Sword Art Online': 'C8Jl_-b7ju0', 'Sword Art Online The Movie: Ordinal Scale': '0d3i1DrhVaA', 'Spy × Family': '6sosTNRw_uQ', 'Spy x Family Code: White': '0brvdc_8gyo', 'Hunter x Hunter': 'Kv6GxnoUXCE',
-  'Chainsaw Man': 'l96zmDlWCBk', 'Dragon Ball DAIMA': '0wMBz2xdI_s', 'Dragon Ball Super': 'W9W5CLUGjbU' };
+const ANIME = { 'Naruto: Shippūden': '22R0j8UKRzY', 'One Piece': 'c9B1fwBaOdo', 'Solo Leveling': 'YvGSK8mIlt8', 'Attack on Titan': 'MUCN-JwUvbY', 'My Hero Academia': 'zz37nGym3OQ', 'Jujutsu Kaisen': 'pkKu9hLT-t8', 'Death Note': 'NlJZ-YgAt-c',
+  'Bleach: Thousand-Year Blood War': '1sygUhb8Q2Y', 'Sword Art Online': 'C8Jl_-b7ju0', 'Sword Art Online The Movie: Ordinal Scale': '0d3i1DrhVaA', 'Spy × Family': '6sosTNRw_uQ', 'Spy x Family Code: White': '0brvdc_8gyo', 'Hunter x Hunter': 'Kv6GxnoUXCE',
+  'Chainsaw Man': 'l96zmDlWCBk', 'Dragon Ball DAIMA': '0wMBz2xdI_s', 'Dragon Ball Super': 'W9W5CLUGjbU',
+  'Naruto': 'yeUpnIKt6k4', 'Boruto: Naruto Next Generations': 'nQeIObeB--8', 'One Punch Man': 'YrS0M7zo_Gc', 'One-Punch Man': 'YrS0M7zo_Gc', "Frieren: Beyond Journey's End": 'Iwr1aLEDpe4', 'Sousou no Frieren': 'Iwr1aLEDpe4',
+  'Cyberpunk: Edgerunners': 'ax5YUmkWf_Y', 'DAN DA DAN': 'usNUz9VEeVw', 'Tokyo Ghoul': 'vGuQeQsoRgU', 'Vinland Saga': 'f8JrZ7Q_p-8', 'The Apothecary Diaries': 'XYNGkSvFT8c', 'Neon Genesis Evangelion': '13nSISwxrY4',
+  'Haikyuu!!': 'IZ8iIHpe4Lg', 'Haikyu!!': 'IZ8iIHpe4Lg', 'Blue Lock': 'IYeipQNZFxE', 'Kaiju No. 8': 'JwF7bhvnCxI', 'That Time I Got Reincarnated as a Slime': 'gqrkjNpoeQM', 'Bleach': '71vKYaA0hkA',
+  'Tokyo Revengers': 'idlLFNNpZiI', 'Re:ZERO -Starting Life in Another World-': '7Do1apLKbko', 'Sakamoto Days': '9TbmxbckSjE', 'Dr. Stone': '7YZzYeBartM', 'Mob Psycho 100': '6UFhNlxsnPU', 'Ranma 1/2': 'V77a7NUof4I',
+  'Ranma ½': 'V77a7NUof4I', 'Mushoku Tensei: Jobless Reincarnation': 'k5VxfJpzy1Q', 'Fairy Tail: 100 Years Quest': 'E1a5MRYIGUk', 'Fire Force': 'IAJLp_FE_9w', 'Black Butler': 'QEzaz6e0-ws', 'Blue Exorcist': '0HHNeeXrysA',
+  'Cowboy Bebop': 'LSxTcaDBPbs', 'The Seven Deadly Sins: Four Knights of the Apocalypse': '9F2HFf-JJSg', 'Sailor Moon': 'OikHs-2zXO0', 'Pretty Guardian Sailor Moon Crystal': 'wh-F0vcasXc', 'Sailor Moon Crystal': 'wh-F0vcasXc',
+  'InuYasha': 'UCFBsLagBPk', 'Yashahime: Princess Half-Demon': 'IZJIvdY_OVI', "JoJo's Bizarre Adventure": 'fvSKmPdD2a4', 'Delicious in Dungeon': 'n5JEoD7keVo', 'Gachiakuta': '3UkmWacjR7Q', "Hell's Paradise": '5vbDQ-IAPcs',
+  "Hell's Paradise: Jigokuraku": '5vbDQ-IAPcs', 'Oshi no Ko': 'owauGV029V8', 'The Eminence in Shadow': 'L7LgAbGF-WY', 'Kaguya-sama: Love is War': 'S6p_PjK7naQ', 'Digimon Adventure:': 'wMzfEQz8tOg',
+  Mashle: 'Gh8pzXi-2i0', 'Digimon Beatbreak': '7GPxtEpzRLA', 'Your Lie in April': 'aMJpI_fEsA4', 'Steins;Gate': 'qORM308v6bM', 'Dragon Ball Z Kai': 'kcmc5uvDgfA', 'Dragon Ball Kai': 'kcmc5uvDgfA', 'Kill la Kill': '85X_tmunBNY',
+  'Puella Magi Madoka Magica': 'laTRlKXrCXk', 'Magia Record: Puella Magi Madoka Magica Side Story': 'ajL5szRPBGs', 'Assassination Classroom': 'kgNkGohA20k', 'Noragami': 'IQnnwUXd_0U', 'Soul Eater': 'pcAigv_MQAo',
+  'WIND BREAKER': 'jp1bVUvYwYQ', 'Baki Hanma VS Kengan Ashura': 'jFtrgY3lmbQ', 'Zom 100: Bucket List of the Dead': 'ToTFR0NVmN0', 'My Deer Friend Nokotan': 'DiQuf1IpqhM', 'Mashle: Magic and Muscles': 'Gh8pzXi-2i0',
+  'Code Geass: Rozé of the Recapture': 's8fhNAKbf_U' };
 const key = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/×/g, 'x').replace(/&/g, 'and').replace(/^(the|marvel studios'?|marvel's|disney's|disney and pixar's) /, '').replace(/[^a-z0-9]/g, '');
 // "SPIDER-MAN: NO WAY HOME - Official Trailer (HD)" becomes the film's name.
 export function trailerName(title) {

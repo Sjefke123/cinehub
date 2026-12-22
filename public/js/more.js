@@ -12,10 +12,26 @@ export async function playNow(t, source, options = {}) {
 }
 
 /* ---------- home ---------- */
+/* ---------- install as an app ---------- */
+let offer = null; // the browser's own install question, kept until the viewer asks for it
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; });
+addEventListener('appinstalled', () => { offer = null; document.querySelectorAll('.install-app').forEach(b => b.remove()); toast('CineHub is installed. You find it between your apps.'); });
+const STEPS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (/mac/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  ? ['Open this page in Safari.', 'Tap the Share button (a square with an arrow up).', 'Choose “Add to Home Screen” and tap “Add”.']
+  : /android/i.test(navigator.userAgent) ? ['Open this page in Chrome.', 'Tap the menu with three dots, at the top right.', 'Choose “Install app” or “Add to Home screen”.']
+  : ['Open this page in Chrome or Edge.', 'Click the install icon at the right of the address bar.', 'Choose “Install”.'];
+export const installButton = () => !installed() && h('button', { class: 'install-app', onclick: guard(async () => {
+  if (offer) { const ask = offer; offer = null; await ask.prompt(); return; }
+  const d = h('dialog', { class: 'install', onclose: () => d.remove() }, h('img', { src: '/icons/icon-192.png', alt: '' }), h('h3', {}, 'Install CineHub'), h('p', { class: 'muted' }, 'It then opens full screen from its own icon, like any other app. It is free and needs no app store.'),
+    h('ol', {}, STEPS().map(x => h('li', {}, x))), h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => d.close() }, 'OK')));
+  document.body.append(d); d.showModal();
+}) }, '⬇ Install app');
+
 export const homeExtras = (today, go) => h('section', { class: 'pad extras' },
   today && h('a', { class: 'today', href: `#/title/${today.id}` }, h('span', { class: 'shot', bg: today.backdrop || today.poster }), h('span', {}, h('small', {}, 'Pick of the day'), h('b', {}, today.name), h('small', {}, (today.genres || []).slice(0, 3).join(' · ')))),
   h('div', { class: 'actions' }, h('button', { onclick: guard(async () => { const { title } = await api('/random'); if (!title) throw new Error('Nothing to pick from yet'); go(`#/title/${title.id}`); }) }, 'Pick something for me'),
-    h('button', { onclick: () => dialog('Join a watch party', [field('Code', { name: 'code', required: true, maxLength: 6, autocomplete: 'off' })], 'Join', async d => go(`#/party/${d.code.trim().toUpperCase()}`)) }, 'Join a watch party'), h('a', { class: 'btn', href: '#/calendar' }, 'Calendar')));
+    h('button', { onclick: () => dialog('Join a watch party', [field('Code', { name: 'code', required: true, maxLength: 6, autocomplete: 'off' })], 'Join', async d => go(`#/party/${d.code.trim().toUpperCase()}`)) }, 'Join a watch party'), h('a', { class: 'btn', href: '#/calendar' }, 'Calendar'), installButton()));
 export const kidsFilters = () => h('section', { class: 'pad' }, h('div', { class: 'chips' }, [['All ages', { age: 0 }], ['6+', { age: 6 }], ['9+', { age: 9 }], ['12+', { age: 12 }], ['Cartoons', { genre: 'Animation' }], ['Pokémon', { q: 'Pokémon' }], ['Animals', { genre: 'Animals' }], ['Learning', { genre: 'Education' }], ['Adventure', { genre: 'Adventure' }], ['Songs', { genre: 'Music' }]]
   .map(([name, q]) => h('a', { class: 'chip', href: `#/search?${new URLSearchParams({ kids: 1, playable: 'here', ...q })}` }, name))));
 
