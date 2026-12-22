@@ -80,9 +80,9 @@ async function reload() {
   await render();
   if (!state.me.profile) return;
   downloads.resumeAll().catch(() => {});
-  // Fetch the other main pages quietly so switching is immediate.
+  // Fetch the films page quietly so switching is immediate.
   const later = window.requestIdleCallback || (f => setTimeout(f, 1500));
-  later(async () => { for (const p of ['home', 'movie', 'tv', 'anime', 'more']) await cachedApi(`/pages/${p}`).catch(() => {}); });
+  later(async () => { for (const p of ['home', 'movie']) await cachedApi(`/pages/${p}`).catch(() => {}); });
 }
 
 async function syncPending() {

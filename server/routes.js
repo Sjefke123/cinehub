@@ -202,11 +202,12 @@ route('GET', '/api/search', 'profile', async ({ s, query }) => {
 });
 route('GET', '/api/suggest', 'profile', ({ s, query }) => String(query.q || '').length < 2 ? [] :
   catalog.search({ q: query.q }, s.profile, 8).map(t => ({ id: t.id, name: t.name, year: t.year, type: t.type })));
-route('GET', '/api/filters', 'profile', () => ({
+let filters = null; // the lists rarely change and take a full pass over the catalogue
+route('GET', '/api/filters', 'profile', () => (filters?.until > now() ? filters.data : (filters = { until: now() + (process.env.NO_SEED ? 0 : 60 * 60e3), data: {
   genres: all(`SELECT DISTINCT j.value g FROM titles, json_each(titles.genres) j ORDER BY g`).map(r => r.g),
   languages: all(`SELECT DISTINCT language l FROM titles WHERE language IS NOT NULL ORDER BY l`).map(r => r.l),
   providers: all(`SELECT DISTINCT p.id,p.name FROM providers p JOIN availability a ON a.provider_id=p.id WHERE p.enabled=1 AND a.region=? ORDER BY p.name`, setting('region'))
-}));
+} }).data));
 
 function visibleTitle(id, profile) {
   const vis = catalog.visibility(profile);

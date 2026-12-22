@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
-import { gunzipSync } from 'node:zlib';
-import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createGunzip } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, createReadStream, createWriteStream } from 'node:fs';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +11,11 @@ mkdirSync(join(DATA_DIR, 'backups'), { recursive: true });
 
 // A fresh install starts with the bundled catalogue (public metadata only, no accounts).
 const seed = fileURLToPath(new URL('../seed/app.db.gz', import.meta.url));
-if (!existsSync(join(DATA_DIR, 'app.db')) && existsSync(seed) && process.env.NO_SEED !== '1') writeFileSync(join(DATA_DIR, 'app.db'), gunzipSync(readFileSync(seed)));
+const fresh = !existsSync(join(DATA_DIR, 'app.db')) && existsSync(seed) && process.env.NO_SEED !== '1';
+if (fresh) { // unpacked in small pieces, to stay within the memory of a small server
+  await pipeline(createReadStream(seed, { highWaterMark: 1 << 20 }), createGunzip({ chunkSize: 1 << 20 }), createWriteStream(join(DATA_DIR, 'app.db.part')));
+  renameSync(join(DATA_DIR, 'app.db.part'), join(DATA_DIR, 'app.db'));
+}
 
 export const db = new DatabaseSync(join(DATA_DIR, 'app.db'));
 db.exec(`
@@ -165,3 +170,6 @@ if (!get(`SELECT 1 FROM rows WHERE page='home'`)) {
     ['Documentaries', { genre: 'Documentary' }], ['Music', { genre: 'Music' }], ['Newer Free Films', { yearFrom: '1970' }], ['The 1930s to 1960s', { yearFrom: '1930', yearTo: '1969' }], ['Silent Era', { yearTo: '1929' }]]
     .forEach(([title, q], i) => run('INSERT INTO rows(page,title,query,position) VALUES(?,?,?,?)', 'home', title, JSON.stringify({ playable: '1', ...q }), i));
 }
+
+// A fresh install has nothing to back up yet; the first backup follows a day later.
+if (fresh) run('INSERT OR REPLACE INTO cache VALUES(?,?,?)', 'job:backup', String(now()), now() + 400 * 864e5);

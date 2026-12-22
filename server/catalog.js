@@ -67,7 +67,11 @@ export function search(q, profile, limit = 40, offset = 0) {
   if (+q.minRating) add('t.rating>=?', +q.minRating);
   if (+q.minVotes) add('t.votes>=?', +q.minVotes);
   if (q.sort === 'newest') add(`t.release_date IS NOT NULL AND t.release_date<=date('now')`);
-  if (q.playable === '1') add(PLAYABLE);
+  if (q.playable === '1') {
+    // Start from the few thousand playable titles instead of walking through the whole catalogue.
+    if (terms) add(PLAYABLE);
+    else from = `(SELECT DISTINCT title_id FROM sources WHERE active=1 AND status!='broken') pl CROSS JOIN titles t ON t.id=pl.title_id`;
+  }
   const offered = kinds => `EXISTS(SELECT 1 FROM availability a JOIN providers p ON p.id=a.provider_id
     WHERE a.title_id=t.id AND p.enabled=1 AND a.region=? ${kinds})`;
   if (q.free === '1') add(`(${PLAYABLE} OR ${offered(`AND a.kind IN ('free','ads')`)})`, region);
@@ -103,7 +107,7 @@ export function recommendations(profile) {
   for (const s of seen) for (const g of JSON.parse(s.genres || '[]')) weight[g] = (weight[g] || 0) + 1;
   const skip = new Set(seen.map(s => s.id));
   const vis = visibility(profile);
-  return all(`SELECT t.*, 1 playable FROM titles t WHERE ${vis.sql} AND ${PLAYABLE} ORDER BY t.popularity DESC LIMIT 1500`, ...vis.params)
+  return all(`SELECT t.*, 1 playable FROM (SELECT DISTINCT title_id FROM sources WHERE active=1 AND status!='broken') pl CROSS JOIN titles t ON t.id=pl.title_id WHERE ${vis.sql} ORDER BY t.popularity DESC LIMIT 1500`, ...vis.params)
     .filter(t => !skip.has(t.id))
     .map(t => ({ t, score: JSON.parse(t.genres || '[]').reduce((n, g) => n + (weight[g] || 0), 0) + (t.rating || 0) / 10 }))
     .filter(x => x.score >= 1).sort((a, b) => b.score - a.score).slice(0, 20).map(x => card(x.t));
@@ -127,7 +131,7 @@ function sharedPage(name, profile) {
   const candidates = search({ ...base, poster: '1' }, profile, 100).filter(t => t.backdrop);
   const pinned = candidates.filter(t => get('SELECT featured FROM titles WHERE id=?', t.id).featured);
   const top10 = ['anime', 'more'].includes(name) ? [] : search({ ...base, poster: '1' }, profile, 10);
-  const page = { rows, pool: pinned.length ? pinned : candidates.slice(0, 10), top10: top10.length === 10 ? top10 : [], until: now() + 5 * 60e3 };
+  const page = { rows, pool: pinned.length ? pinned : candidates.slice(0, 10), top10: top10.length === 10 ? top10 : [], until: now() + 30 * 60e3 };
   if (rows.length) pages.set(key, page);
   return page;
 }
