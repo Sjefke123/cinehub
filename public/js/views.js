@@ -204,7 +204,7 @@ export async function titlePage(id, { go, params, refresh }) {
       h('div', { style: 'flex:1;min-width:260px' }, h('h1', {}, t.name), t.originalName && t.originalName !== t.name && h('div', { class: 'muted' }, t.originalName),
         t.tagline && h('i', {}, t.tagline),
         meta(t.releaseDate || t.year, t.runtime && `${t.runtime} min`, t.rating && `★ ${t.rating.toFixed(1)}`,
-          h('span', { class: 'badge' }, t.certification ? `Rated ${t.certification}` : 'No age rating'), t.kids && h('span', { class: 'badge free', title: 'Chosen for children by CineHub. This is not an official age rating.' }, 'Kids pick'), main && h('span', { class: 'badge' }, t.clips ? 'Clips and trailers' : t.type === 'movie' ? CONTENT[main.content] : t.part ? `${t.part} episode${t.part > 1 ? 's play' : ' plays'} here` : main.content === 'season' ? 'Full season' : 'Episodes'), t.genres.join(' · ')),
+          t.certification && h('span', { class: 'badge' }, `Rated ${t.certification}`), t.kids && h('span', { class: 'badge free', title: 'Chosen for children by CineHub. This is not an official age rating.' }, 'Kids pick'), main && h('span', { class: 'badge' }, t.clips ? 'Clips and trailers' : t.type === 'movie' ? CONTENT[main.content] : t.part ? `▶ ${t.part} episode${t.part > 1 ? 's' : ''}` : main.content === 'season' ? 'Full season' : 'Episodes'), t.genres.join(' · ')),
         h('div', { class: 'actions' },
           !main && h('a', { class: 'btn', href: '#where', onclick: e => { e.preventDefault(); document.getElementById('where').scrollIntoView({ behavior: 'smooth' }); } }, 'Not in this app: see where to watch'),
           main && h('button', { class: 'primary', onclick: () => play(main) }, t.progress.length ? '▶ Continue watching' : '▶ Play'),
@@ -275,7 +275,8 @@ export async function downloadsPage(_, { go }) {
     if (!items.length) list.replaceChildren(h('p', { class: 'muted' }, 'No downloads yet. Only titles whose licence allows it have a download button.'));
     list.dataset.drawn = 1;
     const est = await navigator.storage?.estimate?.();
-    storage.textContent = `Downloaded: ${bytes(items.reduce((n, i) => n + i.received, 0))}` + (est ? ` · free for this app: ${bytes(est.quota - est.usage)}` : '');
+    const total = items.reduce((n, i) => n + i.received, 0);
+    storage.textContent = (total ? `Downloaded: ${bytes(total)}` : '') + (est ? `${total ? ' · ' : ''}Free for this app: ${bytes(est.quota - est.usage)}` : '');
   }
   downloads.listeners.add(draw);
   await draw();

@@ -170,7 +170,7 @@ function sharedPage(name, profile) {
     if (items.length) rows.push({ title: r.title, query, items });
   }
   const base = name === 'movie' ? { type: 'movie', playable: '1' } : name === 'tv' ? { type: 'tv', playable: '1' } : name === 'anime' ? { anime: '1', playable: '1' } : name === 'home' ? { playable: '1' } : name === 'kids' ? { kids: '1', playable: '1' } : {};
-  const candidates = search({ ...base, poster: '1' }, profile, 100).filter(t => t.backdrop && !/hqdefault/.test(t.backdrop)); // no blurry picture with black bars at the top
+  const candidates = search({ ...base, poster: '1' }, profile, 100).filter(t => t.backdrop && !/i\.ytimg\.com/.test(t.backdrop)); // no YouTube thumbnails as hero backdrop
   const pinned = candidates.filter(t => get('SELECT featured FROM titles WHERE id=?', t.id).featured);
   const top10 = ['anime', 'more', 'kids'].includes(name) ? [] : search({ ...base, poster: '1' }, profile, 10);
   const page = { rows, pool: pinned.length ? pinned : candidates.slice(0, 10), top10: top10.length === 10 ? top10 : [], until: now() + 30 * 60e3 };

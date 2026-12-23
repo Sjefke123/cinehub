@@ -44,7 +44,8 @@ function series(s, have) {
   if (s.old && !row) return 0;
   const detail = row ? JSON.parse(row.detail) : { episodes: [], seasons: [] };
   const added = place(videos, new Set(detail.episodes.map(e => `${e.season}|${e.number}`)));
-  const episodes = [...detail.episodes, ...added.map(e => ({ video: e.video, content: 'episode', season: e.season, number: e.number, name: e.name, overview: '', still: still(e.video), air_date: null }))]
+  const clean = n => n.replace(/\s*\(\s*\)\s*$/, '').trim();
+  const episodes = [...detail.episodes, ...added.map(e => ({ video: e.video, content: 'episode', season: e.season, number: e.number, name: clean(e.name), overview: '', still: still(e.video), air_date: null }))]
     .sort((a, b) => a.season - b.season || a.number - b.number);
   const known = new Map((detail.seasons || []).map(x => [x.number, x.name]));
   const numbers = [...new Set(episodes.map(e => e.season))].sort((a, b) => a - b);
@@ -80,6 +81,21 @@ export function importLibrary(file = process.env.LIBRARY || DEFAULT) {
       if (!film) continue;
       addSource(film.id, video, from, 'film', null);
       have.add(video); count++;
+    }
+    // Clean trailing "()" from episode names in existing data.
+    for (const t of all(`SELECT id, detail FROM titles WHERE source='youtube' AND type='tv' AND detail LIKE '%()%'`)) {
+      const d = JSON.parse(t.detail); let changed = false;
+      for (const ep of d.episodes) { const c = ep.name.replace(/\s*\(\s*\)\s*$/, '').trim(); if (c !== ep.name) { ep.name = c; changed = true; } }
+      if (changed) run('UPDATE titles SET detail=? WHERE id=?', JSON.stringify(d), t.id);
+    }
+    // YouTube series that missed a TVmaze twin in the library file: adopt the twin's poster and backdrop by name.
+    for (const yt of all(`SELECT id, name, poster, backdrop FROM titles WHERE source='youtube' AND type='tv' AND (poster LIKE '%ytimg%' OR backdrop LIKE '%ytimg%' OR backdrop IS NULL)`)) {
+      const twin = get(`SELECT poster, backdrop FROM titles WHERE source='tvmaze' AND name=? AND poster IS NOT NULL`, yt.name);
+      if (twin) {
+        const setPoster = yt.poster?.includes('ytimg') && twin.poster;
+        const setBackdrop = (!yt.backdrop || yt.backdrop.includes('ytimg')) && twin.backdrop;
+        if (setPoster || setBackdrop) run(`UPDATE titles SET ${[setPoster && 'poster=?', setBackdrop && 'backdrop=?'].filter(Boolean).join(',')} WHERE id=?`, ...[setPoster && twin.poster, setBackdrop && twin.backdrop].filter(Boolean), yt.id);
+      }
     }
   });
   if (count) log('info', 'library', `${count} official videos added`);
